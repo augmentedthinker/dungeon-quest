@@ -241,3 +241,99 @@ export class VRDialoguePanel {
     this.texture.needsUpdate = true;
   }
 }
+
+// Subtle floating 3D VR HUD Ribbon for Chapter cards, Rest toasts, d20 rolls & interact cues.
+export class VRToastRibbon {
+  constructor() {
+    this.group = new THREE.Group();
+
+    // Banner plane (upper view, auto-fades)
+    this.bCanvas = document.createElement('canvas');
+    this.bCanvas.width = 768; this.bCanvas.height = 176;
+    this.bCtx = this.bCanvas.getContext('2d');
+    this.bTex = new THREE.CanvasTexture(this.bCanvas);
+    this.bTex.colorSpace = THREE.SRGBColorSpace;
+    this.bannerMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.15, 0.26),
+      new THREE.MeshBasicMaterial({ map: this.bTex, transparent: true, depthTest: false, depthWrite: false })
+    );
+    this.bannerMesh.position.set(0, 0.22, -1.65);
+    this.bannerMesh.renderOrder = 20;
+    this.bannerMesh.visible = false;
+    this.group.add(this.bannerMesh);
+
+    // Compact bottom interact prompt plane ([Trigger] Commune / The Weary Traveler / ...)
+    this.cCanvas = document.createElement('canvas');
+    this.cCanvas.width = 512; this.cCanvas.height = 72;
+    this.cCtx = this.cCanvas.getContext('2d');
+    this.cTex = new THREE.CanvasTexture(this.cCanvas);
+    this.cTex.colorSpace = THREE.SRGBColorSpace;
+    this.cueMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.68, 0.095),
+      new THREE.MeshBasicMaterial({ map: this.cTex, transparent: true, depthTest: false, depthWrite: false })
+    );
+    this.cueMesh.position.set(0, -0.26, -1.45);
+    this.cueMesh.renderOrder = 20;
+    this.cueMesh.visible = false;
+    this.group.add(this.cueMesh);
+
+    this._lastCue = '';
+    this._timer = null;
+  }
+
+  showBanner(eyebrow, title, sub = '', durationMs = 2800) {
+    const ctx = this.bCtx;
+    ctx.clearRect(0, 0, 768, 176);
+    const g = ctx.createLinearGradient(0, 0, 0, 176);
+    g.addColorStop(0, 'rgba(4,6,12,0.0)');
+    g.addColorStop(0.2, 'rgba(4,6,12,0.72)');
+    g.addColorStop(0.8, 'rgba(4,6,12,0.72)');
+    g.addColorStop(1, 'rgba(4,6,12,0.0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, 768, 176);
+
+    ctx.strokeStyle = 'rgba(230,186,108,0.5)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(120, 22); ctx.lineTo(648, 22); ctx.moveTo(120, 154); ctx.lineTo(648, 154); ctx.stroke();
+
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#e6ba6c'; ctx.font = '700 20px system-ui, sans-serif';
+    ctx.fillText(String(eyebrow || '').toUpperCase(), 384, 52);
+    ctx.fillStyle = '#f8f3e8'; ctx.font = '600 42px Georgia, serif';
+    ctx.fillText(String(title || '').toUpperCase(), 384, 96);
+    if (sub) {
+      ctx.fillStyle = '#d4cab8'; ctx.font = '400 22px Georgia, serif';
+      ctx.fillText(String(sub), 384, 134);
+    }
+    this.bTex.needsUpdate = true;
+    this.bannerMesh.visible = true;
+    clearTimeout(this._timer);
+    if (durationMs > 0) this._timer = setTimeout(() => { this.bannerMesh.visible = false; }, durationMs);
+  }
+
+  setCue(text) {
+    const t = String(text || '');
+    if (t === this._lastCue) return;
+    this._lastCue = t;
+    if (!t) { this.cueMesh.visible = false; return; }
+    const ctx = this.cCtx;
+    ctx.clearRect(0, 0, 512, 72);
+    ctx.fillStyle = 'rgba(4,6,12,0.72)';
+    ctx.fillRect(28, 8, 456, 56);
+    ctx.strokeStyle = 'rgba(230,186,108,0.55)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(28, 8, 456, 56);
+    ctx.fillStyle = '#ffe5ad';
+    ctx.font = '600 22px Georgia, serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(t, 256, 36);
+    this.cTex.needsUpdate = true;
+    this.cueMesh.visible = true;
+  }
+
+  clear() {
+    clearTimeout(this._timer);
+    this.bannerMesh.visible = false;
+    this.cueMesh.visible = false;
+    this._lastCue = '';
+  }
+}

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { VRDialoguePanel } from './vr-ui.js';
+import { VRDialoguePanel, VRToastRibbon } from './vr-ui.js';
 import {
   buildWarmTwilightPMREM,
   makeMasonryMaps,
@@ -71,8 +71,9 @@ let lanternLight, dustPoints, sparkPoints, sanctuaryGlow, godRay;
 let isDragging = false, lastDragX = 0, lastDragY = 0;
 
 // WebXR (Meta Quest 2 / 3 / Pro)
-let vrSupported = false, xrSession = null, vrPanel = null;
+let vrSupported = false, xrSession = null, vrPanel = null, vrRibbon = null;
 let vrControllers = [], vrRaycaster = new THREE.Raycaster(), vrTempMat = new THREE.Matrix4();
+let vrWeaponKey = '', vrHandWeapon = null, vrHandShield = null;
 let vrSnapCooldown = 0, vrPrevButtons = new Map(), vrLastHovered = null;
 let vrMoveVec = new THREE.Vector3(), vrFwdVec = new THREE.Vector3(), vrRightVec = new THREE.Vector3();
 
@@ -441,6 +442,10 @@ function initScene() {
   vrPanel.group.rotation.x = -0.05;
   scene.add(vrPanel.group);
 
+  vrRibbon = new VRToastRibbon();
+  vrRibbon.group.visible = false;
+  camera.add(vrRibbon.group);
+
   window.addEventListener('resize', onResize);
   checkWebXRSupport();
   return true;
@@ -562,7 +567,40 @@ function syncViewModel() {
       shieldViewGroup.add(sh);
     }
   }
-  shieldViewGroup.visible = !!(trial?.active && h.offHandId === 'shield');
+  shieldViewGroup.visible = !!(trial?.active && !xrSession && h.offHandId === 'shield');
+  syncVRHands();
+}
+
+function syncVRHands() {
+  if (!vrControllers.length) return;
+  const h = hero.getComputed();
+  const wantShow = !!(xrSession && trial?.active);
+  const key = `${h.weaponId}:${h.offHandId ? 1 : 0}`;
+  const rightCtrl = vrControllers.find(c => c.userData.handedness === 'right') || vrControllers[1];
+  const leftCtrl = vrControllers.find(c => c.userData.handedness === 'left') || vrControllers[0];
+
+  if (vrWeaponKey !== key || !vrHandWeapon) {
+    vrWeaponKey = key;
+    if (vrHandWeapon?.parent) vrHandWeapon.parent.remove(vrHandWeapon);
+    if (vrHandShield?.parent) vrHandShield.parent.remove(vrHandShield);
+    vrHandWeapon = buildWeaponModel(h.weaponId, false);
+    vrHandWeapon.scale.setScalar(0.46);
+    vrHandWeapon.position.set(0, 0.02, -0.18);
+    vrHandWeapon.rotation.set(-Math.PI / 2 + 0.35, 0, 0);
+    if (rightCtrl) rightCtrl.add(vrHandWeapon);
+
+    if (h.offHandId === 'shield') {
+      vrHandShield = buildShieldModel();
+      vrHandShield.scale.setScalar(0.58);
+      vrHandShield.position.set(-0.04, 0.04, -0.06);
+      vrHandShield.rotation.set(-0.1, 0.35, 0);
+      if (leftCtrl) leftCtrl.add(vrHandShield);
+    } else {
+      vrHandShield = null;
+    }
+  }
+  if (vrHandWeapon) vrHandWeapon.visible = wantShow;
+  if (vrHandShield) vrHandShield.visible = !!(wantShow && h.offHandId === 'shield');
 }
 
 function showChapterCard(eyebrow, title, sub, durationMs = 2800) {
@@ -571,6 +609,7 @@ function showChapterCard(eyebrow, title, sub, durationMs = 2800) {
   $('cc-sub').textContent = sub;
   const c = $('chapter-card');
   c.classList.add('is-open');
+  if (xrSession && vrRibbon) vrRibbon.showBanner(eyebrow, title, sub, durationMs);
   setTimeout(() => c.classList.remove('is-open'), durationMs);
 }
 
@@ -771,12 +810,13 @@ function syncVRCombat(logMsg) {
   const intent = trial.over ? (trial.victory ? 'Shattered' : 'Victorious') : (trial.intent.kind === 'heavy' ? '⚠ Heavy Cleave' : (trial.intent.kind === 'guard' ? 'Iron Guard' : 'Swift Slash'));
   const artLabel = h.classId === 'fighter' ? 'Second Wind' : (h.classId === 'rogue' ? 'Shadow Feint' : 'Arcane Lance');
   const potions = (h.pack || []).filter(p => p.id === 'draught' || p.id === 'sunstone').reduce((a, b) => a + b.qty, 0);
+  const altWeaponId = h.cls.weaponChoices.find(wid => wid !== h.weaponId);
   const busy = combatBusy || trial.turn !== 'hero' || trial.over;
 
   vrPanel.setSpeaker('Trial of Steel', `${h.name} · ${h.cls.name}`);
   vrPanel.setStatusLine(`${h.name.toUpperCase()} ${trial.heroHp}/${trial.heroMax} HP · AC ${ac}   |   SENTINEL ${trial.enemyHp}/${trial.enemyMax} HP · ${intent}`);
   vrPanel.setSpeech(logMsg || $('combat-log').textContent || 'Choose your action.');
-  vrPanel.setChoices([
+  const vrChoices = [
     { id: 'strike', label: `Strike (${h.main.name.split(' ').pop()})`, meta: h.main.die, disabled: busy, action: () => runCombatAction('strike') },
     { id: 'art',    label: artLabel, meta: trial.classArtUsed ? 'Spent' : 'Class Art', disabled: busy || trial.classArtUsed, action: () => runCombatAction('art') },
     { id: 'guard',  label: 'Guard', meta: '+2 AC · Disadv', disabled: busy, action: () => runCombatAction('guard') },
@@ -797,7 +837,23 @@ function syncVRCombat(logMsg) {
         }
       },
     },
-  ]);
+  ];
+  if (altWeaponId && window.DQ_WEAPONS[altWeaponId]) {
+    vrChoices.push({
+      id: 'swap',
+      label: `Swap → ${window.DQ_WEAPONS[altWeaponId].name}`,
+      meta: window.DQ_WEAPONS[altWeaponId].die,
+      disabled: busy,
+      action: () => {
+        hero.setWeapon(altWeaponId);
+        syncViewModel();
+        $('combat-log').textContent = `Equipped ${window.DQ_WEAPONS[altWeaponId].name}!`;
+        Audio.steelClang(false);
+        updateCombatHUD();
+      },
+    });
+  }
+  vrPanel.setChoices(vrChoices);
   if (xrSession) {
     placeVRPanel('combat');
     vrPanel.group.visible = true;
@@ -892,6 +948,7 @@ function showBanner(eyebrow, title, sub, durationMs = 1800) {
   $('cb-sub').textContent = sub || '';
   const b = $('combat-banner');
   b.classList.add('is-open');
+  if (xrSession && vrRibbon) vrRibbon.showBanner(eyebrow, title, sub, durationMs);
   if (durationMs > 0) setTimeout(() => b.classList.remove('is-open'), durationMs);
 }
 
@@ -922,7 +979,7 @@ function startTrial() {
   sentinel.spawn();
   sentinel.setTelegraph(trial.intent.kind === 'heavy');
   syncViewModel();
-  if (viewModelGroup) viewModelGroup.visible = true;
+  if (viewModelGroup) viewModelGroup.visible = !xrSession;
 
   if (!xrSession) $('combat-hud').classList.add('is-open');
   $('combat-subbar').hidden = true;
@@ -1187,6 +1244,7 @@ function exitTrial(won, silent = false) {
   $('combat-subbar').hidden = true;
   if (viewModelGroup) viewModelGroup.visible = false;
   if (shieldViewGroup) shieldViewGroup.visible = false;
+  syncVRHands();
   sentinel.hide();
   if (altarGroup) altarGroup.visible = true;
   if (astrolabeGroup) astrolabeGroup.visible = true;
@@ -1259,6 +1317,10 @@ function setupVRControllers() {
     ray.name = 'laser'; ctrl.add(ray);
     ctrl.addEventListener('selectstart', () => handleVRSelect(ctrl));
     ctrl.addEventListener('squeezestart', () => { if (state.talking) closeConversation(); });
+    ctrl.addEventListener('connected', (e) => {
+      ctrl.userData.handedness = e.data?.handedness || (i === 0 ? 'left' : 'right');
+      syncVRHands();
+    });
     ctrl.visible = false;
     playerRig.add(ctrl);
     vrControllers.push(ctrl);
@@ -1285,13 +1347,18 @@ async function toggleVRSession() {
       xrSession = null;
       vrControllers.forEach(c => { c.visible = false; });
       if (vrPanel) vrPanel.group.visible = false;
+      if (vrRibbon) { vrRibbon.clear(); vrRibbon.group.visible = false; }
+      syncVRHands();
       camera.position.set(0, 1.65, 0);
     });
     renderer.xr.setReferenceSpaceType('local-floor');
     await renderer.xr.setSession(session);
     vrControllers.forEach(c => { c.visible = true; });
+    if (vrRibbon) vrRibbon.group.visible = true;
+    syncVRHands();
     if (!state.awake) wakeUp();
-    if (state.talking && vrPanel) vrPanel.group.visible = true;
+    if (state.talking && vrPanel) { placeVRPanel('dialogue'); vrPanel.group.visible = true; }
+    else if (trial?.active && vrPanel) { syncVRCombat(); }
     closePause();
   } catch (err) {
     console.warn('VR session failed:', err);
@@ -1400,6 +1467,16 @@ function updateVRFrame(dt) {
   }
   playerRig.position.set(state.pos.x, 0, state.pos.z);
   playerRig.rotation.y = state.yaw;
+  if (vrRibbon) {
+    if (state.talking || trial?.active || state.gateOpening > 0) vrRibbon.setCue('');
+    else if (state.realm === 'blackwood') {
+      const tgt = getBlackwoodTarget();
+      vrRibbon.setCue(tgt ? `[Trigger] ${tgt.label}` : '');
+    } else {
+      const dist = Math.abs(state.pos.z - VOICE_POS.z);
+      vrRibbon.setCue(dist <= INTERACT_DIST + 2.4 ? '[Trigger] Commune with The Voice' : '');
+    }
+  }
 }
 
 // ---------- Compact RPG Dialogue Choices & Awakening Ritual ----------
