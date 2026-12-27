@@ -700,7 +700,14 @@ function openBarrowMouthEncounter() {
   state.extTarget = 'barrow';
   document.body.classList.add('is-dialogue');
   $('interact-cue').classList.remove('is-visible');
-  $('dm-drawer').classList.add('is-open');
+  if (xrSession && vrPanel) {
+    vrPanel.setStatusLine('');
+    vrPanel.setSpeaker('The Lantern Barrow · Threshold', brain.isLiveConfigured() ? 'Gemini Live' : 'Local Tome');
+    placeVRPanel('dialogue');
+    vrPanel.group.visible = true;
+  } else {
+    $('dm-drawer').classList.add('is-open');
+  }
   document.querySelector('.portrait-medallion img').src = './img/dm-portrait.jpg';
   document.querySelector('.speaker-name').textContent = 'The Lantern Barrow · Threshold';
   Audio.chimeGreet();
@@ -737,12 +744,79 @@ function openBarrowMouthEncounter() {
   ]);
 }
 
+function placeVRPanel(mode = 'dialogue') {
+  if (!vrPanel) return;
+  if (mode === 'combat') {
+    vrPanel.group.position.set(0, 0.92, -17.35);
+    vrPanel.group.rotation.set(-0.34, 0, 0);
+    vrPanel.group.scale.setScalar(0.82);
+  } else if (state.realm === 'blackwood') {
+    const dist = 2.8;
+    const fx = state.pos.x - Math.sin(state.yaw) * dist;
+    const fz = state.pos.z - Math.cos(state.yaw) * dist;
+    vrPanel.group.position.set(fx, 1.68, fz);
+    vrPanel.group.rotation.set(-0.04, state.yaw, 0);
+    vrPanel.group.scale.setScalar(0.95);
+  } else {
+    vrPanel.group.position.set(0, 1.95, TABLE_Z + 0.95);
+    vrPanel.group.rotation.set(-0.05, 0, 0);
+    vrPanel.group.scale.setScalar(1.0);
+  }
+}
+
+function syncVRCombat(logMsg) {
+  if (!vrPanel || !trial?.active) return;
+  const h = hero.getComputed();
+  const ac = h.ac + (trial.guarding ? 2 : 0) + (trial.arcaneWard ? 5 : 0);
+  const intent = trial.over ? (trial.victory ? 'Shattered' : 'Victorious') : (trial.intent.kind === 'heavy' ? '⚠ Heavy Cleave' : (trial.intent.kind === 'guard' ? 'Iron Guard' : 'Swift Slash'));
+  const artLabel = h.classId === 'fighter' ? 'Second Wind' : (h.classId === 'rogue' ? 'Shadow Feint' : 'Arcane Lance');
+  const potions = (h.pack || []).filter(p => p.id === 'draught' || p.id === 'sunstone').reduce((a, b) => a + b.qty, 0);
+  const busy = combatBusy || trial.turn !== 'hero' || trial.over;
+
+  vrPanel.setSpeaker('Trial of Steel', `${h.name} · ${h.cls.name}`);
+  vrPanel.setStatusLine(`${h.name.toUpperCase()} ${trial.heroHp}/${trial.heroMax} HP · AC ${ac}   |   SENTINEL ${trial.enemyHp}/${trial.enemyMax} HP · ${intent}`);
+  vrPanel.setSpeech(logMsg || $('combat-log').textContent || 'Choose your action.');
+  vrPanel.setChoices([
+    { id: 'strike', label: `Strike (${h.main.name.split(' ').pop()})`, meta: h.main.die, disabled: busy, action: () => runCombatAction('strike') },
+    { id: 'art',    label: artLabel, meta: trial.classArtUsed ? 'Spent' : 'Class Art', disabled: busy || trial.classArtUsed, action: () => runCombatAction('art') },
+    { id: 'guard',  label: 'Guard', meta: '+2 AC · Disadv', disabled: busy, action: () => runCombatAction('guard') },
+    {
+      id: 'drink',
+      label: potions > 0 ? 'Drink Healing Tonic' : 'No Tonics Left',
+      meta: `${potions} left`,
+      disabled: busy || potions <= 0,
+      action: () => {
+        const used = trial.useDraught();
+        if (used) {
+          Audio.drinkChime();
+          spawnCallout(`+${used.heal} HP`, 'is-heal');
+          $('combat-log').textContent = `You drank ${used.name} (+${used.heal} HP).`;
+          combatBusy = true;
+          updateCombatHUD();
+          setTimeout(runEnemyTurn, 950);
+        }
+      },
+    },
+  ]);
+  if (xrSession) {
+    placeVRPanel('combat');
+    vrPanel.group.visible = true;
+  }
+}
+
 function openBlacksmithEncounter() {
   if (state.talking) return;
   state.talking = true;
   document.body.classList.add('is-dialogue');
   $('interact-cue').classList.remove('is-visible');
-  $('dm-drawer').classList.add('is-open');
+  if (xrSession && vrPanel) {
+    vrPanel.setStatusLine('');
+    vrPanel.setSpeaker('The Blacksmith · The Weary Traveler', brain.isLiveConfigured() ? 'Gemini Live' : 'Local Tome');
+    placeVRPanel('dialogue');
+    vrPanel.group.visible = true;
+  } else {
+    $('dm-drawer').classList.add('is-open');
+  }
   Audio.chimeGreet();
 
   document.querySelector('.portrait-medallion img').src = './img/tavern-portrait.jpg';
@@ -839,12 +913,18 @@ function startTrial() {
   document.body.classList.add('is-combat');
   combatBusy = false;
   $('interact-cue').classList.remove('is-visible');
+  if (xrSession && playerRig) {
+    state.pos.set(0, 1.65, -15.4);
+    state.yaw = 0;
+    playerRig.position.set(0, 0, -15.4);
+    playerRig.rotation.y = 0;
+  }
   sentinel.spawn();
   sentinel.setTelegraph(trial.intent.kind === 'heavy');
   syncViewModel();
   if (viewModelGroup) viewModelGroup.visible = true;
 
-  $('combat-hud').classList.add('is-open');
+  if (!xrSession) $('combat-hud').classList.add('is-open');
   $('combat-subbar').hidden = true;
   updateCombatHUD();
 
@@ -852,6 +932,7 @@ function startTrial() {
   showRollCrest(init.d20, init.mod, `Initiative · ${init.heroFirst ? 'You Go First' : 'Sentinel First'}`);
   showBanner('Act II · Trial of Steel', 'Barrow Sentinel', init.heroFirst ? `Initiative ${init.total} vs ${init.enemyInit} — Your Strike` : `Initiative ${init.total} vs ${init.enemyInit} — Brace!`, 1800);
   $('combat-log').textContent = trial.intent.label;
+  if (xrSession) syncVRCombat(`Initiative ${init.total} vs ${init.enemyInit} — ${init.heroFirst ? 'Your strike!' : 'Brace!'}`);
   Audio.steelClang(true);
 
   if (!init.heroFirst) {
@@ -899,6 +980,7 @@ function updateCombatHUD() {
     btn.onclick = () => runCombatAction(d.id);
     actions.appendChild(btn);
   });
+  if (xrSession) syncVRCombat();
 }
 
 function playWeaponVFX(weaponId) {
@@ -1110,6 +1192,11 @@ function exitTrial(won, silent = false) {
   if (astrolabeGroup) astrolabeGroup.visible = true;
   if (heroD20) heroD20.visible = true;
   diceOrbit.forEach(d => { d.mesh.visible = true; });
+  if (vrPanel) {
+    vrPanel.setStatusLine('');
+    vrPanel.setRollBanner('');
+    vrPanel.group.visible = false;
+  }
   updatePauseStatus();
   if (silent) return;
   openConversation();
@@ -1145,6 +1232,11 @@ function showRollCrest(val, mod = 0, label = 'Fate Cast') {
   else if (total >= 13) { crest.classList.add('is-good'); tag = `Strong Roll · ${total}`; }
   $('roll-crest-tag').textContent = tag;
   $('roll-crest-sub').textContent = mod ? `d20 (${val}) ${window.DQ_FMT_MOD(mod)} = ${total}` : `Rolled d20 → ${val}`;
+  if (vrPanel) {
+    vrPanel.setRollBanner(`d20: ${val}${mod ? ` ${window.DQ_FMT_MOD(mod)} = ${total}` : ''}`);
+    clearTimeout(showRollCrest._vrTimer);
+    showRollCrest._vrTimer = setTimeout(() => vrPanel?.setRollBanner(''), 4200);
+  }
   crest.classList.add('is-open');
   clearTimeout(state.crestTimer);
   state.crestTimer = setTimeout(() => crest.classList.remove('is-open'), 3600);
@@ -1209,15 +1301,18 @@ async function toggleVRSession() {
 function handleVRSelect(ctrl) {
   if (!xrSession) return;
   Audio.unlock();
-  if (state.talking && vrPanel?.group.visible) {
+  if (vrPanel?.group.visible && (state.talking || trial?.active)) {
     vrTempMat.identity().extractRotation(ctrl.matrixWorld);
     vrRaycaster.ray.origin.setFromMatrixPosition(ctrl.matrixWorld);
     vrRaycaster.ray.direction.set(0, 0, -1).applyMatrix4(vrTempMat);
     const hits = vrRaycaster.intersectObject(vrPanel.mesh, false);
     if (hits.length) {
       const zone = vrPanel.hitTestUV(hits[0].uv);
-      if (zone) {
-        if (zone.key === 'close') closeConversation();
+      if (zone && !zone.disabled) {
+        Audio.uiConfirm();
+        pulseVR(0.32, 42);
+        if (zone.action) zone.action();
+        else if (zone.key === 'close') closeConversation();
         else askDM(zone.label, zone.key);
       }
     }
@@ -1239,8 +1334,9 @@ function pulseVR(strength = 0.35, ms = 60) {
 function updateVRFrame(dt) {
   if (!xrSession) return;
   vrSnapCooldown = Math.max(0, vrSnapCooldown - dt);
-  if (state.talking && vrPanel?.group.visible) {
+  if (vrPanel?.group.visible && (state.talking || trial?.active)) {
     let foundHover = null;
+    let hoverZone = null;
     for (const ctrl of vrControllers) {
       vrTempMat.identity().extractRotation(ctrl.matrixWorld);
       vrRaycaster.ray.origin.setFromMatrixPosition(ctrl.matrixWorld);
@@ -1249,13 +1345,16 @@ function updateVRFrame(dt) {
       const ray = ctrl.getObjectByName('laser');
       if (hits.length) {
         const zone = vrPanel.hitTestUV(hits[0].uv);
-        if (zone) foundHover = zone.key;
+        if (zone) { foundHover = zone.key; hoverZone = zone; }
         if (ray) ray.scale.z = Math.min(1, hits[0].distance / 4.5);
       } else if (ray) ray.scale.z = 1;
     }
     if (foundHover !== vrLastHovered) {
       vrLastHovered = foundHover; vrPanel.setHovered(foundHover);
-      if (foundHover) { Audio.uiTick(); pulseVR(0.18, 28); }
+      if (foundHover) {
+        Audio.uiTick(); pulseVR(0.18, 28);
+        if (hoverZone?.onHover) hoverZone.onHover();
+      }
     }
   }
   for (const src of xrSession.inputSources) {
@@ -1325,6 +1424,10 @@ function renderChoices(list) {
   });
   selectChoiceIndex(0, true);
   if (list[0]?.onHover) list[0].onHover();
+  if (vrPanel) {
+    vrPanel.setStatusLine('');
+    vrPanel.setChoices(list);
+  }
 }
 
 function showDialogueView(view) {
@@ -1509,6 +1612,11 @@ function typeSpeech(text) {
   el.classList.remove('is-thinking');
   state.typingFull = `“${text}”`;
   el.textContent = '';
+  if (vrPanel) {
+    const spk = document.querySelector('.speaker-name')?.textContent || 'The Voice of the Lantern';
+    vrPanel.setSpeaker(spk);
+    vrPanel.setSpeech(text);
+  }
   let i = 0;
   state.typingTimer = setInterval(() => {
     i += 2;
@@ -1539,8 +1647,11 @@ function openConversation() {
   Audio.chimeGreet();
   $('drawer-source-label').textContent = brain.isLiveConfigured() ? 'Gemini Live' : 'Local Tome';
   if (xrSession && vrPanel) {
+    vrPanel.setStatusLine('');
+    vrPanel.setSpeaker(document.querySelector('.speaker-name')?.textContent || 'The Voice of the Lantern', brain.isLiveConfigured() ? 'Gemini Live' : 'Local Tome');
+    placeVRPanel('dialogue');
     vrPanel.group.visible = true;
-    vrPanel.setSpeech('Step closer to the lantern, traveler. Tell me what you wish to know of the dice—or the Barrow beyond this hall.', brain.isLiveConfigured() ? 'Gemini Live' : 'Local Tome');
+    showDialogueView('root');
   } else {
     $('dm-drawer').classList.add('is-open');
     showDialogueView('root');
@@ -1614,6 +1725,24 @@ function triggerTableRoll(forcedVal = null, showCrest = true) {
 
 // ---------- Pause / Grimoire Menu ----------
 function openPause(tab = 'pause') {
+  if (xrSession && vrPanel && (tab === 'hero' || tab === 'quest')) {
+    const h = hero.getComputed();
+    const packStr = (h.pack || []).map(p => `${p.name}×${p.qty}`).join(', ') || 'Empty';
+    state.talking = true;
+    placeVRPanel('dialogue');
+    vrPanel.group.visible = true;
+    vrPanel.setStatusLine('');
+    vrPanel.setSpeaker(tab === 'hero' ? `${h.name} · ${h.cls.name}` : 'The Lantern Barrow', tab === 'hero' ? 'Hero & Pack' : 'Quest Log');
+    vrPanel.setSpeech(tab === 'hero'
+      ? `${h.trait.name} ${h.cls.epithet} · ${h.hp} HP · AC ${h.ac} · +${h.atkMod} Hit${h.silverEdge ? ' (Silvered)' : ''} · ${h.gold} Gold. Pack: ${packStr}`
+      : `Stage: ${state.questStage}. ${state.questNote || 'Step through the Iron Threshold Gate to reach The Weary Traveler and Blackwood Barrow.'}`);
+    vrPanel.setChoices([
+      { id: 'back-root', label: 'Back to Conversation', action: () => showDialogueView('root') },
+      ...(state.questStage === 'trial-cleared' || gateUnlocked ? [{ id: 'gate', label: 'Unlock the Iron Threshold Gate', meta: 'Blackwood Ridge', action: openGateAndEnterBlackwood }] : []),
+      { id: 'close', label: 'Close Chronicle.', muted: true, action: closeConversation },
+    ]);
+    return;
+  }
   state.pauseOpen = true;
   state.gTab = tab;
   updatePauseStatus();
