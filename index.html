@@ -44,6 +44,21 @@
     <button type="button" class="vr-enter-subtle" id="btn-wake-vr" hidden>Enter VR</button>
   </div>
 
+  <!-- Diegetic d20 Roll Crest (blooms gently upper-right when a die is cast) -->
+  <div class="roll-crest" id="roll-crest" aria-live="polite">
+    <div class="roll-crest-die">
+      <svg viewBox="0 0 80 80" aria-hidden="true">
+        <polygon points="40,4 73,22 73,58 40,76 7,58 7,22" fill="rgba(16,20,30,0.92)" stroke="currentColor" stroke-width="2.5"/>
+        <polygon points="40,12 63,52 17,52" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.2"/>
+      </svg>
+      <span class="roll-crest-num" id="roll-crest-num">20</span>
+    </div>
+    <div class="roll-crest-meta">
+      <span class="roll-crest-tag" id="roll-crest-tag">Fate Cast</span>
+      <span class="roll-crest-sub" id="roll-crest-sub">d20 + 0 = 20</span>
+    </div>
+  </div>
+
   <!-- Minimalist In-World Proximity Prompt (Elden Ring / Skyrim style) -->
   <button type="button" class="interact-prompt" id="interact-cue">
     <span class="keycap" data-glyph="a">A</span>
@@ -93,10 +108,10 @@
         <div class="grimoire-sub" id="pause-status"></div>
         <nav class="grimoire-tabs">
           <button type="button" class="g-tab is-active" data-g-tab="pause">Menu</button>
+          <button type="button" class="g-tab" data-g-tab="hero">Hero &amp; Pack</button>
           <button type="button" class="g-tab" data-g-tab="core">Core Rules</button>
           <button type="button" class="g-tab" data-g-tab="combat">Combat</button>
           <button type="button" class="g-tab" data-g-tab="quest">The Lantern Barrow</button>
-          <button type="button" class="g-tab" data-g-tab="heroes">Heroes</button>
           <button type="button" class="g-tab" data-g-tab="voice">Live Voice (AI)</button>
         </nav>
       </aside>
@@ -107,6 +122,7 @@
 
   <!-- Hidden legacy hooks kept minimal via Pause Menu rendering -->
   <script src="audio.js"></script>
+  <script src="hero.js"></script>
   <script src="dm-brain.js"></script>
   <script type="module" src="scene.js"></script>
 </body>

@@ -1,21 +1,33 @@
 import * as THREE from 'three';
 import { VRDialoguePanel } from './vr-ui.js';
+import {
+  buildWarmTwilightPMREM,
+  makeMasonryMaps,
+  makeRunnerTexture,
+  makeGlowTexture,
+  makeContactShadowTexture,
+  makeFlameTexture,
+  makeBannerTexture,
+  makeGodRayTexture,
+} from './world-fx.js';
+import { buildWeaponModel } from './weapons.js';
 
 // ---------- State & Constants ----------
 const Audio = window.CorridorAudio;
 const brain = new window.DMBrain();
+const hero = new window.HeroState();
 
 const state = {
   awake: false,
   talking: false,
+  dialogueView: 'root', // 'root' | 'lore' | 'ritual-class' | 'ritual-weapon' | 'ritual-trait' | 'ritual-name'
   autoWalking: false,
+  dollyTimer: 0,
   pauseOpen: false,
-  gTab: 'pause',        // 'pause' | 'core' | 'combat' | 'quest' | 'heroes' | 'voice'
+  gTab: 'pause',        // 'pause' | 'hero' | 'core' | 'combat' | 'quest' | 'voice'
   asking: false,
-  inputMode: 'pointer',
   padConnected: false,
   padFamily: 'xbox',
-  padName: '',
   yaw: 0,
   pitch: 0.02,
   pos: new THREE.Vector3(0, 1.65, 2.2),
@@ -26,41 +38,32 @@ const state = {
   choiceIdx: 0,
   typingTimer: null,
   typingFull: '',
+  crestTimer: null,
 };
 
 const VOICE_POS = new THREE.Vector3(0, 0, -23.4);
 const TABLE_Z = -21.7;
-const TALK_STOP_Z = -18.5;
-const INTERACT_DIST = 6.6;
+const TALK_STOP_Z = -18.0;
+const INTERACT_DIST = 6.8;
 
 const keys = new Set();
 const $ = (id) => document.getElementById(id);
 
 let renderer, scene, camera, playerRig;
-let torchLights = [];
-let flameMeshes = [];
+let torchLights = [], flameSprites = [], banners = [];
 let astrolabeGroup, coreMesh, coreHalo, ringA, ringB, ringC, outerCrown;
+let weaponShowcase = null, currentWeaponKey = '';
 let heroD20, diceOrbit = [];
-let lanternLight, dustPoints, sanctuaryGlow;
+let lanternLight, dustPoints, sparkPoints, sanctuaryGlow, godRay;
 let isDragging = false, lastDragX = 0, lastDragY = 0;
 
 // WebXR (Meta Quest 2 / 3 / Pro)
-let vrSupported = false;
-let xrSession = null;
-let vrPanel = null;
-let vrControllers = [];
-let vrRaycaster = new THREE.Raycaster();
-let vrTempMat = new THREE.Matrix4();
-let vrSnapCooldown = 0;
-let vrPrevButtons = new Map();
-let vrMoveVec = new THREE.Vector3();
-let vrFwdVec = new THREE.Vector3();
-let vrRightVec = new THREE.Vector3();
-let vrLastHovered = null;
+let vrSupported = false, xrSession = null, vrPanel = null;
+let vrControllers = [], vrRaycaster = new THREE.Raycaster(), vrTempMat = new THREE.Matrix4();
+let vrSnapCooldown = 0, vrPrevButtons = new Map(), vrLastHovered = null;
+let vrMoveVec = new THREE.Vector3(), vrFwdVec = new THREE.Vector3(), vrRightVec = new THREE.Vector3();
 
-// Gamepad edge memory
-let prevPadButtons = [];
-let padRepeatDir = null, padRepeatAt = 0;
+let prevPadButtons = [], padRepeatDir = null, padRepeatAt = 0;
 let touchHold = { fwd: false, left: false, right: false };
 
 const GLYPH_MAPS = {
@@ -83,7 +86,6 @@ function detectGamepadFamily(id) {
 function applyGamepadUI(pad) {
   const family = detectGamepadFamily(pad?.id);
   state.padFamily = family;
-  state.padName = pad?.id || GLYPH_MAPS[family].pill;
   document.body.dataset.padFamily = family;
   const g = GLYPH_MAPS[family] || GLYPH_MAPS.xbox;
   document.querySelectorAll('[data-glyph="a"]').forEach(el => { el.textContent = g.a; });
@@ -94,57 +96,12 @@ function applyGamepadUI(pad) {
 }
 
 function updatePauseStatus() {
+  const h = hero.getComputed();
   const parts = [];
+  if (h.forged) parts.push(`${h.name} · ${h.cls.name}`);
   parts.push(brain.isLiveConfigured() ? `Gemini (${brain.getModel().replace('gemini-', '')})` : 'Local Tome');
   if (state.padConnected) parts.push(GLYPH_MAPS[state.padFamily]?.pill || 'Gamepad');
   $('pause-status').textContent = parts.join(' · ');
-}
-
-// ---------- Procedural Textures ----------
-function makeStoneTexture(opts = {}) {
-  const c = document.createElement('canvas');
-  c.width = 512; c.height = 512;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = opts.base || '#282e3b';
-  ctx.fillRect(0, 0, 512, 512);
-  const cols = opts.cols || 4, rows = opts.rows || 8;
-  const cw = 512 / cols, rh = 512 / rows;
-  for (let r = 0; r < rows; r++) {
-    const off = (r % 2) * (cw * 0.5);
-    for (let col = -1; col <= cols; col++) {
-      const s = (Math.random() - 0.5) * 24;
-      ctx.fillStyle = `rgb(${(36 + s) | 0},${(40 + s) | 0},${(52 + s) | 0})`;
-      const x = col * cw + off, y = r * rh;
-      ctx.fillRect(x + 2, y + 2, cw - 4, rh - 4);
-      for (let k = 0; k < 14; k++) {
-        ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.032)' : 'rgba(0,0,0,0.09)';
-        ctx.fillRect(x + 4 + Math.random() * (cw - 8), y + 4 + Math.random() * (rh - 8), 3 + Math.random() * 8, 2 + Math.random() * 4);
-      }
-    }
-  }
-  ctx.strokeStyle = '#0c0f15';
-  ctx.lineWidth = 3;
-  for (let r = 0; r <= rows; r++) {
-    ctx.beginPath(); ctx.moveTo(0, r * rh); ctx.lineTo(512, r * rh); ctx.stroke();
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(opts.repX || 1, opts.repY || 1);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function makeGlowTexture(inner = 'rgba(255,224,150,1)', mid = 'rgba(255,168,68,0.45)') {
-  const c = document.createElement('canvas');
-  c.width = 64; c.height = 64;
-  const ctx = c.getContext('2d');
-  const g = ctx.createRadialGradient(32, 32, 1, 32, 32, 31);
-  g.addColorStop(0, inner);
-  g.addColorStop(0.35, mid);
-  g.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 64, 64);
-  return new THREE.CanvasTexture(c);
 }
 
 // ---------- Build 3D World ----------
@@ -160,164 +117,237 @@ function initScene() {
   renderer.setPixelRatio(Math.min(1.6, window.devicePixelRatio || 1));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.2;
+  renderer.toneMappingExposure = 1.18;
   renderer.xr.enabled = true;
 
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x05070d);
-  scene.fog = new THREE.FogExp2(0x060811, 0.052);
+  scene.background = new THREE.Color(0x05070e);
+  scene.fog = new THREE.FogExp2(0x060812, 0.048);
+
+  // Real procedural twilight-and-hearth reflections so brass & steel genuinely gleam!
+  scene.environment = buildWarmTwilightPMREM(renderer);
 
   playerRig = new THREE.Group();
   playerRig.position.set(state.pos.x, 0, state.pos.z);
   scene.add(playerRig);
 
-  camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 80);
+  camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 80);
   camera.position.set(0, 1.65, 0);
   playerRig.add(camera);
 
   setupVRControllers();
 
-  const hemi = new THREE.HemisphereLight(0x6b88bc, 0x261e18, 1.05);
+  const hemi = new THREE.HemisphereLight(0x708ec4, 0x2a1f16, 1.0);
   scene.add(hemi);
 
-  const floorTex = makeStoneTexture({ cols: 4, rows: 6, repX: 2, repY: 11 });
-  const wallTex = makeStoneTexture({ cols: 3, rows: 7, repX: 9, repY: 2 });
+  // Multi-map PBR stone textures (color + bump + roughness)
+  const floorMaps = makeMasonryMaps({ cols: 4, rows: 6, repX: 2, repY: 11, dampFloor: true });
+  const wallMaps = makeMasonryMaps({ cols: 3, rows: 7, repX: 9, repY: 2, dampFloor: false });
 
-  const floorMat = new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.46, metalness: 0.18, bumpMap: floorTex, bumpScale: 0.05 });
-  const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.84, metalness: 0.08, bumpMap: wallTex, bumpScale: 0.08 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0x3b4254, roughness: 0.72, metalness: 0.22 });
-  const brassMat = new THREE.MeshStandardMaterial({ color: 0xdca752, roughness: 0.28, metalness: 0.85, emissive: 0x452b09, emissiveIntensity: 0.35 });
-  const ironMat = new THREE.MeshStandardMaterial({ color: 0x1d1e24, roughness: 0.55, metalness: 0.78 });
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: floorMaps.map, bumpMap: floorMaps.bumpMap, bumpScale: 0.06,
+    roughnessMap: floorMaps.roughnessMap, roughness: 0.85, metalness: 0.22
+  });
+  const wallMat = new THREE.MeshStandardMaterial({
+    map: wallMaps.map, bumpMap: wallMaps.bumpMap, bumpScale: 0.08,
+    roughnessMap: wallMaps.roughnessMap, roughness: 0.92, metalness: 0.08
+  });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x3a4254, roughness: 0.62, metalness: 0.3 });
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xe6ba6c, roughness: 0.22, metalness: 0.92 });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x22252e, roughness: 0.44, metalness: 0.84 });
 
-  // Corridor envelope
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 34), floorMat);
+  const glowTex = makeGlowTexture();
+  const flameTex = makeFlameTexture();
+  const contactTex = makeContactShadowTexture();
+  const bannerTex = makeBannerTexture();
+
+  // Floor, ceiling, walls
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 34), floorMat);
   floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0, -12.5); scene.add(floor);
 
-  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 34), trimMat);
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 34), trimMat);
   ceil.rotation.x = Math.PI / 2; ceil.position.set(0, 5.2, -12.5); scene.add(ceil);
 
   const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(34, 5.4), wallMat);
-  leftWall.rotation.y = Math.PI / 2; leftWall.position.set(-3.2, 2.7, -12.5); scene.add(leftWall);
+  leftWall.rotation.y = Math.PI / 2; leftWall.position.set(-3.25, 2.7, -12.5); scene.add(leftWall);
 
   const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(34, 5.4), wallMat);
-  rightWall.rotation.y = -Math.PI / 2; rightWall.position.set(3.2, 2.7, -12.5); scene.add(rightWall);
+  rightWall.rotation.y = -Math.PI / 2; rightWall.position.set(3.25, 2.7, -12.5); scene.add(rightWall);
 
-  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 5.6), wallMat);
+  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 5.6), wallMat);
   backWall.position.set(0, 2.8, 4.4); backWall.rotation.y = Math.PI; scene.add(backWall);
 
-  const apseMat = new THREE.MeshStandardMaterial({ map: wallTex, color: 0x3b4356, roughness: 0.82, metalness: 0.08, side: THREE.DoubleSide });
-  const farWall = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 5.8, 22, 1, true, Math.PI * 0.5, Math.PI), apseMat);
+  const apseMat = new THREE.MeshStandardMaterial({
+    map: wallMaps.map, bumpMap: wallMaps.bumpMap, bumpScale: 0.06,
+    color: 0x454e64, roughness: 0.82, metalness: 0.14, side: THREE.DoubleSide
+  });
+  const farWall = new THREE.Mesh(new THREE.CylinderGeometry(4.65, 4.65, 5.8, 24, 1, true, Math.PI * 0.5, Math.PI), apseMat);
   farWall.position.set(0, 2.9, -24.2); scene.add(farWall);
 
-  // Runner guiding eye toward the Voice
-  const runner = new THREE.Mesh(new THREE.PlaneGeometry(1.45, 25), new THREE.MeshStandardMaterial({ color: 0x381919, roughness: 0.94 }));
+  // Woven crimson & gold brocade tapestry runner
+  const runnerTex = makeRunnerTexture();
+  const runner = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.56, 25),
+    new THREE.MeshStandardMaterial({ map: runnerTex, roughness: 0.9, metalness: 0.06 })
+  );
   runner.rotation.x = -Math.PI / 2; runner.position.set(0, 0.012, -9.5); scene.add(runner);
-  for (const sx of [-0.71, 0.71]) {
-    const strip = new THREE.Mesh(new THREE.PlaneGeometry(0.05, 25), brassMat);
-    strip.rotation.x = -Math.PI / 2; strip.position.set(sx, 0.016, -9.5); scene.add(strip);
-  }
 
-  // Vaulted stone arches & sconces
-  const archGeo = new THREE.TorusGeometry(3.15, 0.28, 8, 22, Math.PI);
-  const pillarGeo = new THREE.BoxGeometry(0.56, 3.8, 0.56);
-  const glowTex = makeGlowTexture();
+  // Vaulted arches, stepped plinths, double-tiered capitals, swaying banners & layered flames
+  const archGeo = new THREE.TorusGeometry(3.15, 0.28, 10, 26, Math.PI);
+  const bannerGeo = new THREE.PlaneGeometry(0.68, 1.85);
+  const shadowGeo = new THREE.PlaneGeometry(1.65, 1.65);
+  const shadowMat = new THREE.MeshBasicMaterial({ map: contactTex, transparent: true, opacity: 0.65, depthWrite: false });
 
   [1.5, -3.0, -7.5, -12.0, -16.5, -20.8].forEach((z, idx) => {
     for (const side of [-1, 1]) {
-      const pillar = new THREE.Mesh(pillarGeo, trimMat);
-      pillar.position.set(side * 2.95, 1.9, z); scene.add(pillar);
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.22, 0.76), trimMat);
-      cap.position.set(side * 2.95, 3.7, z); scene.add(cap);
+      const px = side * 2.95;
+      // Contact shadow under plinth
+      const sh = new THREE.Mesh(shadowGeo, shadowMat);
+      sh.rotation.x = -Math.PI / 2; sh.position.set(px - side * 0.12, 0.014, z); scene.add(sh);
+
+      // Stepped plinth base
+      const pBase = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.24, 0.86), trimMat);
+      pBase.position.set(px, 0.12, z); scene.add(pBase);
+      const pStep = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.2, 0.7), trimMat);
+      pStep.position.set(px, 0.34, z); scene.add(pStep);
+
+      // Shaft + brass collar
+      const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.54, 3.16, 0.54), trimMat);
+      shaft.position.set(px, 2.02, z); scene.add(shaft);
+      const collar = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.08, 0.6), brassMat);
+      collar.position.set(px, 3.52, z); scene.add(collar);
+
+      // Double-tiered capital
+      const cap1 = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.16, 0.74), trimMat);
+      cap1.position.set(px, 3.64, z); scene.add(cap1);
+      const cap2 = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.16, 0.9), trimMat);
+      cap2.position.set(px, 3.8, z); scene.add(cap2);
+
+      // Swaying woven banner on alternating bays
+      if (idx === 1 || idx === 3 || idx === 5) {
+        const bPivot = new THREE.Group();
+        bPivot.position.set(side * 3.16, 3.32, z + 2.2);
+        const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.8, 8), brassMat);
+        bar.rotation.x = Math.PI / 2; bPivot.add(bar);
+        const banner = new THREE.Mesh(
+          bannerGeo,
+          new THREE.MeshStandardMaterial({ map: bannerTex, transparent: true, side: THREE.DoubleSide, roughness: 0.88 })
+        );
+        banner.position.y = -0.94;
+        banner.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
+        bPivot.add(banner);
+        scene.add(bPivot);
+        banners.push({ pivot: bPivot, side, phase: Math.random() * 10 });
+      }
+
       if (idx >= 1 && idx <= 4) {
-        addSconce(side * 2.62, 2.35, z, side, ironMat, glowTex, idx === 2 || idx === 4 || (idx === 3 && side === 1));
+        addSconce(side * 2.58, 2.35, z, side, ironMat, flameTex, glowTex, idx === 2 || idx === 4 || (idx === 3 && side === 1));
       }
     }
     const arch = new THREE.Mesh(archGeo, trimMat);
     arch.position.set(0, 3.45, z); arch.scale.set(0.95, 0.55, 1); scene.add(arch);
   });
 
-  // Circular Sanctuary Dais
-  const dais = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.45, 0.22, 32), new THREE.MeshStandardMaterial({ color: 0x222633, roughness: 0.58, metalness: 0.2 }));
-  dais.position.set(0, 0.11, -23.0); scene.add(dais);
-  const daisRing = new THREE.Mesh(new THREE.RingGeometry(2.72, 2.86, 48), new THREE.MeshBasicMaterial({ color: 0xe6ba6c, side: THREE.DoubleSide, transparent: true, opacity: 0.58 }));
-  daisRing.rotation.x = -Math.PI / 2; daisRing.position.set(0, 0.23, -23.0); scene.add(daisRing);
+  // Raised Circular Sanctuary Dais + Stepped Rim
+  const daisBase = new THREE.Mesh(new THREE.CylinderGeometry(3.55, 3.72, 0.14, 40), trimMat);
+  daisBase.position.set(0, 0.07, -23.0); scene.add(daisBase);
+  const daisTop = new THREE.Mesh(new THREE.CylinderGeometry(3.15, 3.28, 0.16, 40), new THREE.MeshStandardMaterial({ map: floorMaps.map, roughness: 0.44, metalness: 0.25 }));
+  daisTop.position.set(0, 0.22, -23.0); scene.add(daisTop);
+  const daisRing = new THREE.Mesh(new THREE.RingGeometry(2.74, 2.86, 56), new THREE.MeshBasicMaterial({ color: 0xe6ba6c, side: THREE.DoubleSide, transparent: true, opacity: 0.62 }));
+  daisRing.rotation.x = -Math.PI / 2; daisRing.position.set(0, 0.31, -23.0); scene.add(daisRing);
 
-  // Carved obsidian altar table
-  const tableTop = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.14, 1.15), new THREE.MeshStandardMaterial({ color: 0x1c1f28, roughness: 0.36, metalness: 0.36 }));
-  tableTop.position.set(0, 1.04, TABLE_Z); scene.add(tableTop);
-  for (const lx of [-0.96, 0.96]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.86, 0.72), trimMat);
-    leg.position.set(lx, 0.58, TABLE_Z); scene.add(leg);
+  // Volumetric God-Ray light shaft descending onto the sanctuary dais!
+  godRay = new THREE.Mesh(
+    new THREE.ConeGeometry(3.0, 6.2, 24, 1, true),
+    new THREE.MeshBasicMaterial({
+      map: makeGodRayTexture(), color: 0xffd284, transparent: true, opacity: 0.42,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+    })
+  );
+  godRay.position.set(0, 3.1, -22.8);
+  scene.add(godRay);
+
+  // Carved obsidian altar with beveled brass inlay + contact shadows
+  const altarShadow = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.0), shadowMat);
+  altarShadow.rotation.x = -Math.PI / 2; altarShadow.position.set(0, 0.305, TABLE_Z); scene.add(altarShadow);
+
+  const tableTop = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.14, 1.18), new THREE.MeshStandardMaterial({ color: 0x1e222c, roughness: 0.3, metalness: 0.46 }));
+  tableTop.position.set(0, 1.06, TABLE_Z); scene.add(tableTop);
+  const tableTrim = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.035, 1.22), brassMat);
+  tableTrim.position.set(0, 1.13, TABLE_Z); scene.add(tableTrim);
+
+  for (const lx of [-0.98, 0.98]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.86, 0.78), trimMat);
+    leg.position.set(lx, 0.62, TABLE_Z); scene.add(leg);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.9), trimMat);
+    foot.position.set(lx, 0.25, TABLE_Z); scene.add(foot);
   }
 
-  // Brass Lantern on table left
+  // Brass Lantern on table left (with soft contact shadow & flame sprite)
+  const lSh = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.55), shadowMat);
+  lSh.rotation.x = -Math.PI / 2; lSh.position.set(-0.92, 1.15, TABLE_Z + 0.1); scene.add(lSh);
   const lBase = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.08, 12), brassMat);
-  lBase.position.set(-0.88, 1.15, TABLE_Z + 0.1); scene.add(lBase);
-  const lGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.24, 10), new THREE.MeshBasicMaterial({ color: 0xffd27a }));
-  lGlass.position.set(-0.88, 1.3, TABLE_Z + 0.1); scene.add(lGlass);
+  lBase.position.set(-0.92, 1.18, TABLE_Z + 0.1); scene.add(lBase);
+  const lFlame = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+  lFlame.position.set(-0.92, 1.33, TABLE_Z + 0.1); lFlame.scale.set(0.24, 0.28, 1); scene.add(lFlame);
+  flameSprites.push({ sprite: lFlame, baseH: 0.28, phase: 2.1 });
   const lCap = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.12, 10), ironMat);
-  lCap.position.set(-0.88, 1.47, TABLE_Z + 0.1); scene.add(lCap);
+  lCap.position.set(-0.92, 1.5, TABLE_Z + 0.1); scene.add(lCap);
   const lHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffc668, transparent: true, opacity: 0.62, blending: THREE.AdditiveBlending, depthWrite: false }));
-  lHalo.position.set(-0.88, 1.32, TABLE_Z + 0.1); lHalo.scale.set(1.15, 1.15, 1); scene.add(lHalo);
+  lHalo.position.set(-0.92, 1.34, TABLE_Z + 0.1); lHalo.scale.set(1.2, 1.2, 1); scene.add(lHalo);
 
   // Open illuminated Rules Tome on table right
-  const cover = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.05, 0.44), new THREE.MeshStandardMaterial({ color: 0x452218, roughness: 0.72 }));
-  cover.position.set(0.76, 1.13, TABLE_Z + 0.08); cover.rotation.y = -0.24; scene.add(cover);
-  const pages = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.04, 0.38), new THREE.MeshStandardMaterial({ color: 0xf2e3c2, emissive: 0x4a3114, emissiveIntensity: 0.45 }));
-  pages.position.set(0.76, 1.16, TABLE_Z + 0.08); pages.rotation.y = -0.24; scene.add(pages);
+  const tSh = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 0.64), shadowMat);
+  tSh.rotation.x = -Math.PI / 2; tSh.position.set(0.82, 1.15, TABLE_Z + 0.06); scene.add(tSh);
+  const cover = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.05, 0.46), new THREE.MeshStandardMaterial({ color: 0x452218, roughness: 0.72 }));
+  cover.position.set(0.82, 1.16, TABLE_Z + 0.06); cover.rotation.y = -0.24; scene.add(cover);
+  const pages = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.04, 0.39), new THREE.MeshStandardMaterial({ color: 0xf4e6c8, emissive: 0x523414, emissiveIntensity: 0.42 }));
+  pages.position.set(0.82, 1.19, TABLE_Z + 0.06); pages.rotation.y = -0.24; scene.add(pages);
 
-  // Sanctuary lights
-  lanternLight = new THREE.PointLight(0xffb858, 22, 18, 1.35);
-  lanternLight.position.set(-0.55, 2.0, TABLE_Z + 0.6); scene.add(lanternLight);
+  // Sanctuary lighting
+  lanternLight = new THREE.PointLight(0xffb858, 22, 18, 1.3);
+  lanternLight.position.set(-0.55, 2.05, TABLE_Z + 0.65); scene.add(lanternLight);
 
-  sanctuaryGlow = new THREE.PointLight(0xffcc78, 18, 18, 1.35);
-  sanctuaryGlow.position.set(0, 3.0, -22.6); scene.add(sanctuaryGlow);
+  sanctuaryGlow = new THREE.PointLight(0xffcf7d, 19, 18, 1.3);
+  sanctuaryGlow.position.set(0, 3.1, -22.5); scene.add(sanctuaryGlow);
 
-  const rimLight = new THREE.PointLight(0x74a8eb, 16, 15, 1.3);
+  const rimLight = new THREE.PointLight(0x74a8eb, 16, 15, 1.25);
   rimLight.position.set(0, 3.2, -25.8); scene.add(rimLight);
 
-  // ---------- Abstract Mythic Entity: The Voice of the Lantern (NO primitive humanoid!) ----------
-  buildVoiceAstrolabe(brassMat, glowTex);
+  // Abstract Mythic Entity: The Voice of the Lantern
+  buildVoiceAstrolabe(brassMat);
 
-  // Orbiting polyhedral dice above the altar
+  // Live 3D Weapon Showcase container (cleanly in front of astrolabe, above altar!)
+  weaponShowcase = new THREE.Group();
+  weaponShowcase.position.set(0, 1.82, TABLE_Z + 0.68);
+  weaponShowcase.visible = false;
+  scene.add(weaponShowcase);
+
+  // Orbiting polyhedral dice above altar
   heroD20 = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(0.15, 0),
-    new THREE.MeshStandardMaterial({ color: 0xf0be67, emissive: 0x8a4d12, emissiveIntensity: 0.56, roughness: 0.22, metalness: 0.56, flatShading: true })
+    new THREE.IcosahedronGeometry(0.145, 0),
+    new THREE.MeshStandardMaterial({ color: 0xf0be67, emissive: 0x8a4d12, emissiveIntensity: 0.56, roughness: 0.2, metalness: 0.72, flatShading: true })
   );
-  heroD20.position.set(0, 1.38, TABLE_Z + 0.22);
-  heroD20.add(new THREE.LineSegments(new THREE.EdgesGeometry(heroD20.geometry), new THREE.LineBasicMaterial({ color: 0xfff0c2, transparent: true, opacity: 0.65 })));
+  heroD20.position.set(0, 1.46, TABLE_Z + 0.24);
+  heroD20.add(new THREE.LineSegments(new THREE.EdgesGeometry(heroD20.geometry), new THREE.LineBasicMaterial({ color: 0xfff0c2, transparent: true, opacity: 0.68 })));
   scene.add(heroD20);
 
   [
-    { geo: new THREE.DodecahedronGeometry(0.072, 0), color: 0x62a8e8, r: 0.42, speed: 0.75, yOff: 0.04, phase: 0 },
-    { geo: new THREE.OctahedronGeometry(0.068, 0),   color: 0xe06a46, r: 0.42, speed: 0.75, yOff: -0.04, phase: Math.PI },
+    { geo: new THREE.DodecahedronGeometry(0.068, 0), color: 0x62a8e8, r: 0.42, speed: 0.75, yOff: 0.04, phase: 0 },
+    { geo: new THREE.OctahedronGeometry(0.064, 0),   color: 0xe06a46, r: 0.42, speed: 0.75, yOff: -0.04, phase: Math.PI },
   ].forEach(d => {
-    const m = new THREE.Mesh(d.geo, new THREE.MeshStandardMaterial({ color: d.color, emissive: d.color, emissiveIntensity: 0.32, roughness: 0.28, metalness: 0.45, flatShading: true }));
+    const m = new THREE.Mesh(d.geo, new THREE.MeshStandardMaterial({ color: d.color, emissive: d.color, emissiveIntensity: 0.34, roughness: 0.26, metalness: 0.58, flatShading: true }));
     scene.add(m);
     diceOrbit.push({ mesh: m, ...d });
   });
 
-  // Soft glowing drifting embers
-  const count = 240;
-  const positions = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) {
-    positions[i * 3] = (Math.random() - 0.5) * 6.0;
-    positions[i * 3 + 1] = 0.2 + Math.random() * 4.6;
-    positions[i * 3 + 2] = 2.8 - Math.random() * 29.0;
-  }
-  const dustGeo = new THREE.BufferGeometry();
-  dustGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  dustPoints = new THREE.Points(dustGeo, new THREE.PointsMaterial({
-    map: makeGlowTexture('rgba(255,238,190,1)', 'rgba(245,190,98,0.42)'),
-    color: 0xf8d898, size: 0.14, transparent: true, opacity: 0.72,
-    blending: THREE.AdditiveBlending, depthWrite: false
-  }));
-  scene.add(dustPoints);
+  // Drifting golden embers + micro sparks
+  dustPoints = buildParticles(220, 0.14, 0xf8d898, 0.68, 6.2);
+  sparkPoints = buildParticles(90, 0.08, 0xffaa42, 0.85, 3.2);
 
-  const startLight = new THREE.PointLight(0x4f70a2, 5.0, 11, 1.8);
+  const startLight = new THREE.PointLight(0x4f70a2, 5.5, 11, 1.8);
   startLight.position.set(0, 2.8, 3.0); scene.add(startLight);
 
-  // VR Diegetic Dialogue Tablet
   vrPanel = new VRDialoguePanel(window.DM_PROMPTS);
   vrPanel.group.position.set(0, 1.95, TABLE_Z + 0.95);
   vrPanel.group.rotation.x = -0.05;
@@ -328,58 +358,69 @@ function initScene() {
   return true;
 }
 
-function addSconce(x, y, z, side, ironMat, glowTex, withLight) {
-  const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.06), ironMat);
-  bracket.position.set(x + side * 0.14, y - 0.16, z); scene.add(bracket);
-  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.05, 0.16, 8), ironMat);
+function buildParticles(count, size, color, opacity, spreadX) {
+  const positions = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    positions[i * 3] = (Math.random() - 0.5) * spreadX;
+    positions[i * 3 + 1] = 0.2 + Math.random() * 4.6;
+    positions[i * 3 + 2] = 2.8 - Math.random() * 29.0;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const pts = new THREE.Points(geo, new THREE.PointsMaterial({
+    map: makeGlowTexture('rgba(255,240,196,1)', 'rgba(245,180,82,0.44)'),
+    color, size, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false
+  }));
+  scene.add(pts);
+  return pts;
+}
+
+function addSconce(x, y, z, side, ironMat, flameTex, glowTex, withLight) {
+  const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 0.05), ironMat);
+  bracket.position.set(x + side * 0.16, y - 0.16, z); scene.add(bracket);
+  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.055, 0.16, 10), ironMat);
   cup.position.set(x, y - 0.08, z); scene.add(cup);
-  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.24, 7), new THREE.MeshBasicMaterial({ color: 0xffd27a }));
-  flame.position.set(x, y + 0.08, z); scene.add(flame);
-  flameMeshes.push({ mesh: flame, phase: Math.random() * 10 });
+
+  // Multi-layered billboard flame sprite (no primitive cone!)
+  const f1 = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+  f1.position.set(x, y + 0.14, z); f1.scale.set(0.28, 0.36, 1); scene.add(f1);
+  flameSprites.push({ sprite: f1, baseH: 0.36, phase: Math.random() * 10 });
+
   const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffad48, transparent: true, opacity: 0.56, blending: THREE.AdditiveBlending, depthWrite: false }));
-  halo.position.set(x, y + 0.12, z); halo.scale.set(0.95, 0.95, 1); scene.add(halo);
+  halo.position.set(x, y + 0.14, z); halo.scale.set(1.05, 1.05, 1); scene.add(halo);
+
   if (withLight) {
-    const pt = new THREE.PointLight(0xffa445, 10.5, 12, 1.45);
-    pt.position.set(x - side * 0.3, y + 0.18, z); scene.add(pt);
-    torchLights.push({ light: pt, base: 10.5, phase: Math.random() * 10 });
+    const pt = new THREE.PointLight(0xffa445, 11, 12, 1.42);
+    pt.position.set(x - side * 0.34, y + 0.2, z); scene.add(pt);
+    torchLights.push({ light: pt, base: 11, phase: Math.random() * 10 });
   }
 }
 
-function buildVoiceAstrolabe(brassMat, glowTex) {
+function buildVoiceAstrolabe(brassMat) {
   astrolabeGroup = new THREE.Group();
-  astrolabeGroup.position.set(0, 2.48, VOICE_POS.z);
+  astrolabeGroup.position.set(0, 2.75, VOICE_POS.z);
 
-  // Inner living flame-heart icosahedron
   coreMesh = new THREE.Mesh(
     new THREE.IcosahedronGeometry(0.26, 0),
-    new THREE.MeshStandardMaterial({
-      color: 0xffe4a8, emissive: 0xffa838, emissiveIntensity: 1.5,
-      roughness: 0.18, metalness: 0.4, flatShading: true
-    })
+    new THREE.MeshStandardMaterial({ color: 0xffe4a8, emissive: 0xffa838, emissiveIntensity: 1.5, roughness: 0.16, metalness: 0.5, flatShading: true })
   );
   astrolabeGroup.add(coreMesh);
 
-  // Radiant golden bloom halo
   coreHalo = new THREE.Sprite(new THREE.SpriteMaterial({
     map: makeGlowTexture('rgba(255,244,210,1)', 'rgba(255,172,62,0.52)'),
-    color: 0xffcb72, transparent: true, opacity: 0.85,
-    blending: THREE.AdditiveBlending, depthWrite: false
+    color: 0xffcb72, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false
   }));
-  coreHalo.scale.set(2.15, 2.15, 1);
+  coreHalo.scale.set(2.2, 2.2, 1);
   astrolabeGroup.add(coreHalo);
 
-  // Three concentric counter-rotating brass gyroscope rings
-  ringA = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.024, 12, 48), brassMat);
-  ringA.rotation.x = 0.55;
-  astrolabeGroup.add(ringA);
+  ringA = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.025, 12, 52), brassMat);
+  ringA.rotation.x = 0.55; astrolabeGroup.add(ringA);
 
-  ringB = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.028, 12, 56), brassMat);
-  ringB.rotation.y = 0.7;
-  astrolabeGroup.add(ringB);
+  ringB = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.028, 12, 58), brassMat);
+  ringB.rotation.y = 0.7; astrolabeGroup.add(ringB);
 
-  ringC = new THREE.Mesh(new THREE.TorusGeometry(1.16, 0.022, 10, 64), brassMat);
-  // Subtle star-stud nodes around outer meridian ring
-  const studGeo = new THREE.OctahedronGeometry(0.048, 0);
+  ringC = new THREE.Mesh(new THREE.TorusGeometry(1.16, 0.024, 10, 68), brassMat);
+  const studGeo = new THREE.OctahedronGeometry(0.05, 0);
   const studMat = new THREE.MeshBasicMaterial({ color: 0xffe5ad });
   for (let i = 0; i < 8; i++) {
     const ang = (i / 8) * Math.PI * 2;
@@ -389,24 +430,29 @@ function buildVoiceAstrolabe(brassMat, glowTex) {
   }
   astrolabeGroup.add(ringC);
 
-  // Dramatic cool-lit dark obsidian halo floating behind the astrolabe
   outerCrown = new THREE.Mesh(
-    new THREE.TorusGeometry(1.52, 0.04, 10, 72),
-    new THREE.MeshStandardMaterial({ color: 0x263248, emissive: 0x2a4e82, emissiveIntensity: 0.55, roughness: 0.4, metalness: 0.72 })
+    new THREE.TorusGeometry(1.54, 0.042, 12, 72),
+    new THREE.MeshStandardMaterial({ color: 0x2a3750, emissive: 0x2a4e82, emissiveIntensity: 0.58, roughness: 0.34, metalness: 0.8 })
   );
-  outerCrown.position.z = -0.35;
-  astrolabeGroup.add(outerCrown);
-
-  // Subtle floor sigil ring beneath the astrolabe
-  const sigil = new THREE.Mesh(
-    new THREE.RingGeometry(0.85, 0.9, 40),
-    new THREE.MeshBasicMaterial({ color: 0xf0be67, side: THREE.DoubleSide, transparent: true, opacity: 0.35 })
-  );
-  sigil.rotation.x = -Math.PI / 2;
-  sigil.position.set(0, -2.23, 0);
-  astrolabeGroup.add(sigil);
+  outerCrown.position.z = -0.35; astrolabeGroup.add(outerCrown);
 
   scene.add(astrolabeGroup);
+}
+
+function showWeaponAboveAltar(weaponId, includeShield = false) {
+  if (!weaponShowcase) return;
+  const key = `${weaponId}:${includeShield ? 1 : 0}`;
+  if (currentWeaponKey === key && weaponShowcase.visible) return;
+  currentWeaponKey = key;
+  while (weaponShowcase.children.length) weaponShowcase.remove(weaponShowcase.children[0]);
+  const model = buildWeaponModel(weaponId, includeShield);
+  weaponShowcase.add(model);
+  weaponShowcase.visible = true;
+}
+
+function hideWeaponShowcase() {
+  if (weaponShowcase) weaponShowcase.visible = false;
+  currentWeaponKey = '';
 }
 
 function onResize() {
@@ -416,7 +462,24 @@ function onResize() {
   renderer.setSize(window.innerWidth, window.innerHeight);
 }
 
-// ---------- WebXR Setup (Meta Quest 2 / 3 / Pro & compatible headsets) ----------
+// ---------- Diegetic d20 Roll Crest ----------
+function showRollCrest(val, mod = 0, label = 'Fate Cast') {
+  const crest = $('roll-crest');
+  const total = val + mod;
+  $('roll-crest-num').textContent = String(val);
+  crest.classList.remove('is-crit', 'is-miss', 'is-good');
+  let tag = label;
+  if (val === 20) { crest.classList.add('is-crit'); tag = 'Natural 20 · Critical!'; }
+  else if (val === 1) { crest.classList.add('is-miss'); tag = 'Natural 1 · Stumble'; }
+  else if (total >= 13) { crest.classList.add('is-good'); tag = `Strong Roll · ${total}`; }
+  $('roll-crest-tag').textContent = tag;
+  $('roll-crest-sub').textContent = mod ? `d20 (${val}) ${window.DQ_FMT_MOD(mod)} = ${total}` : `Rolled d20 → ${val}`;
+  crest.classList.add('is-open');
+  clearTimeout(state.crestTimer);
+  state.crestTimer = setTimeout(() => crest.classList.remove('is-open'), 3600);
+}
+
+// ---------- WebXR Setup ----------
 function setupVRControllers() {
   const gripMat = new THREE.MeshStandardMaterial({ color: 0x1a1e28, roughness: 0.45, metalness: 0.5 });
   const ringMat = new THREE.MeshBasicMaterial({ color: 0xf0be67, transparent: true, opacity: 0.72 });
@@ -440,7 +503,7 @@ function setupVRControllers() {
 }
 
 async function checkWebXRSupport() {
-  if (navigator.xr && typeof navigator.xr.isSessionSupported === 'function') {
+  if (navigator.xr?.isSessionSupported) {
     try { vrSupported = await navigator.xr.isSessionSupported('immersive-vr'); } catch { vrSupported = false; }
   }
   if (vrSupported) $('btn-wake-vr').hidden = false;
@@ -475,7 +538,7 @@ async function toggleVRSession() {
 function handleVRSelect(ctrl) {
   if (!xrSession) return;
   Audio.unlock();
-  if (state.talking && vrPanel && vrPanel.group.visible) {
+  if (state.talking && vrPanel?.group.visible) {
     vrTempMat.identity().extractRotation(ctrl.matrixWorld);
     vrRaycaster.ray.origin.setFromMatrixPosition(ctrl.matrixWorld);
     vrRaycaster.ray.direction.set(0, 0, -1).applyMatrix4(vrTempMat);
@@ -503,8 +566,7 @@ function pulseVR(strength = 0.35, ms = 60) {
 function updateVRFrame(dt) {
   if (!xrSession) return;
   vrSnapCooldown = Math.max(0, vrSnapCooldown - dt);
-
-  if (state.talking && vrPanel && vrPanel.group.visible) {
+  if (state.talking && vrPanel?.group.visible) {
     let foundHover = null;
     for (const ctrl of vrControllers) {
       vrTempMat.identity().extractRotation(ctrl.matrixWorld);
@@ -519,32 +581,24 @@ function updateVRFrame(dt) {
       } else if (ray) ray.scale.z = 1;
     }
     if (foundHover !== vrLastHovered) {
-      vrLastHovered = foundHover;
-      vrPanel.setHovered(foundHover);
+      vrLastHovered = foundHover; vrPanel.setHovered(foundHover);
       if (foundHover) { Audio.uiTick(); pulseVR(0.18, 28); }
     }
   }
-
   for (const src of xrSession.inputSources) {
     const gp = src.gamepad; if (!gp) continue;
     const key = src.handedness || 'u';
     const prev = vrPrevButtons.get(key) || [];
     const pressed = (i) => !!(gp.buttons[i]?.pressed) && !prev[i];
-
     if (src.handedness === 'right') {
       if (pressed(4) && !state.talking && Math.abs(state.pos.z - VOICE_POS.z) <= INTERACT_DIST + 2.4) openConversation();
       if (pressed(5) && state.talking) closeConversation();
       const rx = gp.axes[2] || 0;
       if (Math.abs(rx) > 0.62 && vrSnapCooldown <= 0) {
-        state.yaw += (rx > 0 ? -1 : 1) * (Math.PI / 6);
-        vrSnapCooldown = 0.28;
-        Audio.uiTick();
+        state.yaw += (rx > 0 ? -1 : 1) * (Math.PI / 6); vrSnapCooldown = 0.28; Audio.uiTick();
       }
     } else if (src.handedness === 'left') {
-      if (pressed(4)) {
-        if (state.talking) askDM('Cast the twenty-sided die.', 'roll');
-        else triggerTableRoll();
-      }
+      if (pressed(4)) triggerTableRoll(null, true);
       if (!state.talking) {
         const lx = Math.abs(gp.axes[2] || 0) > 0.16 ? gp.axes[2] : 0;
         const ly = Math.abs(gp.axes[3] || 0) > 0.16 ? gp.axes[3] : 0;
@@ -552,10 +606,9 @@ function updateVRFrame(dt) {
           camera.getWorldDirection(vrFwdVec); vrFwdVec.y = 0; vrFwdVec.normalize();
           vrRightVec.crossVectors(vrFwdVec, camera.up).normalize();
           vrMoveVec.set(0, 0, 0).addScaledVector(vrFwdVec, -ly).addScaledVector(vrRightVec, lx);
-          const speed = 2.6;
-          state.pos.x = Math.max(-2.15, Math.min(2.15, state.pos.x + vrMoveVec.x * speed * dt));
-          state.pos.z = Math.max(TALK_STOP_Z - 0.1, Math.min(3.2, state.pos.z + vrMoveVec.z * speed * dt));
-          state.stepAccum += Math.hypot(vrMoveVec.x, vrMoveVec.z) * speed * dt;
+          state.pos.x = Math.max(-2.15, Math.min(2.15, state.pos.x + vrMoveVec.x * 2.6 * dt));
+          state.pos.z = Math.max(TALK_STOP_Z - 0.1, Math.min(3.2, state.pos.z + vrMoveVec.z * 2.6 * dt));
+          state.stepAccum += Math.hypot(vrMoveVec.x, vrMoveVec.z) * 2.6 * dt;
           if (state.stepAccum >= 1.85) { state.stepAccum = 0; Audio.step(); }
         }
       }
@@ -566,29 +619,179 @@ function updateVRFrame(dt) {
   playerRig.rotation.y = state.yaw;
 }
 
-// ---------- BG3-Style Dialogue Choices & Typewriter ----------
-function buildChoiceList() {
-  const list = [
-    ...window.DM_PROMPTS.slice(0, 5),
-    { id: 'roll', label: 'Cast the twenty-sided die.' },
-    { id: 'free', label: 'Whisper something else…' },
-    { id: 'leave', label: 'Step back.' },
-  ];
+// ---------- Compact RPG Dialogue Choices & Awakening Ritual ----------
+function renderChoices(list) {
   const ol = $('prompt-grid');
   ol.innerHTML = '';
   list.forEach((c, idx) => {
     const li = document.createElement('li');
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'choice-item' + (c.id === 'leave' ? ' choice-item--leave' : '');
+    b.className = 'choice-item' + (c.muted ? ' choice-item--leave' : '');
     b.dataset.choiceId = c.id;
-    b.innerHTML = `<span class="choice-diamond">◆</span><span class="choice-num">${idx + 1}.</span><span>${c.label}</span>`;
-    b.addEventListener('click', () => handleChoice(c));
-    b.addEventListener('pointerenter', () => selectChoiceIndex(idx, true));
+    const meta = c.meta ? `<span class="choice-meta">${c.meta}</span>` : '';
+    b.innerHTML = `<span class="choice-diamond">◆</span><span class="choice-num">${idx + 1}.</span><span>${c.label}</span>${meta}`;
+    b.addEventListener('click', () => c.action());
+    b.addEventListener('pointerenter', () => {
+      selectChoiceIndex(idx, true);
+      if (c.onHover) c.onHover();
+    });
     li.appendChild(b);
     ol.appendChild(li);
   });
   selectChoiceIndex(0, true);
+  if (list[0]?.onHover) list[0].onHover();
+}
+
+function showDialogueView(view) {
+  state.dialogueView = view;
+  $('ask-form').hidden = true;
+  const h = hero.getComputed();
+
+  if (view === 'root') {
+    if (h.forged) {
+      showWeaponAboveAltar(h.weaponId, !!h.offHandId);
+      typeSpeech(`Welcome back, ${h.name}. Your ${h.main.name} remembers the lantern light—shall we revisit the ritual, consult the Tome, or test fate?`);
+    } else {
+      hideWeaponShowcase();
+      typeSpeech('Step closer to the lantern, traveler. Before the storm claims the ridge, forge your hero—or ask what you wish of the Barrow.');
+    }
+    renderChoices([
+      {
+        id: 'ritual',
+        label: h.forged ? 'Reforge hero & inspect weapons' : 'Begin the Awakening Ritual',
+        meta: h.forged ? `${h.cls.name} · ${h.main.die}` : 'Class · Weapon · Trait',
+        action: () => showDialogueView('ritual-class'),
+      },
+      {
+        id: 'lore',
+        label: 'Ask of the Lore & Rules',
+        meta: 'd20 · Quest · AI Voice',
+        action: () => showDialogueView('lore'),
+      },
+      {
+        id: 'roll',
+        label: 'Cast the twenty-sided die.',
+        meta: 'Quick Roll',
+        action: () => askDM('Cast the twenty-sided die.', 'roll'),
+      },
+      {
+        id: 'leave',
+        label: 'Step back.',
+        muted: true,
+        action: closeConversation,
+      },
+    ]);
+    return;
+  }
+
+  if (view === 'lore') {
+    typeSpeech('What knowledge would you draw from the Tome?');
+    renderChoices([
+      { id: 'd20',    label: 'How does the d20 rule work?', action: () => askDM('How does the d20 rule work?', 'd20') },
+      { id: 'quest',  label: 'Tell me about The Lantern Barrow.', action: () => askDM('Tell me about our starter quest.', 'quest') },
+      { id: 'combat', label: 'How does combat work?', action: () => askDM('How does combat work?', 'combat') },
+      { id: 'free',   label: 'Whisper something else…', action: () => { $('ask-form').hidden = false; $('ask-input').focus(); } },
+      { id: 'back',   label: 'Return.', muted: true, action: () => showDialogueView('root') },
+    ]);
+    return;
+  }
+
+  if (view === 'ritual-class') {
+    typeSpeech('Choose the discipline your hands remember first. Watch the altar.');
+    const choices = Object.values(window.DQ_CLASSES).map(cls => ({
+      id: cls.id,
+      label: `${cls.name} — ${cls.epithet}`,
+      meta: `${cls.baseHp} HP · ${cls.armor}`,
+      onHover: () => showWeaponAboveAltar(cls.defaultWeapon, !!cls.defaultOff),
+      action: () => {
+        hero.setClass(cls.id);
+        state.voiceEnergy = 1.4;
+        Audio.uiConfirm();
+        showWeaponAboveAltar(cls.defaultWeapon, !!cls.defaultOff);
+        showDialogueView('ritual-weapon');
+      },
+    }));
+    choices.push({ id: 'back', label: 'Back.', muted: true, action: () => showDialogueView('root') });
+    renderChoices(choices);
+    return;
+  }
+
+  if (view === 'ritual-weapon') {
+    const cls = hero.getComputed().cls;
+    typeSpeech(`Two armaments answer the ${cls.name}’s call. Which will you carry into Blackwood?`);
+    const choices = cls.weaponChoices.map(wid => {
+      const w = window.DQ_WEAPONS[wid];
+      const shield = cls.id === 'fighter' && wid === 'broadsword';
+      return {
+        id: wid,
+        label: shield ? `${w.name} + Heater Shield` : w.name,
+        meta: `${w.die} · ${w.stat}`,
+        onHover: () => showWeaponAboveAltar(wid, shield),
+        action: () => {
+          hero.setWeapon(wid);
+          state.voiceEnergy = 1.45;
+          Audio.uiConfirm();
+          showDialogueView('ritual-trait');
+        },
+      };
+    });
+    choices.push({ id: 'back', label: 'Choose another class.', muted: true, action: () => showDialogueView('ritual-class') });
+    renderChoices(choices);
+    return;
+  }
+
+  if (view === 'ritual-trait') {
+    const c = hero.getComputed();
+    showWeaponAboveAltar(c.weaponId, !!c.offHandId);
+    typeSpeech('And what quiet mark did the storm leave upon your spirit?');
+    const choices = Object.values(window.DQ_TRAITS).map(tr => ({
+      id: tr.id,
+      label: tr.name,
+      meta: tr.desc.split('·')[0].trim(),
+      action: () => {
+        hero.setTrait(tr.id);
+        state.voiceEnergy = 1.5;
+        Audio.uiConfirm();
+        showDialogueView('ritual-name');
+      },
+    }));
+    choices.push({ id: 'back', label: 'Change weapon.', muted: true, action: () => showDialogueView('ritual-weapon') });
+    renderChoices(choices);
+    return;
+  }
+
+  if (view === 'ritual-name') {
+    const c = hero.getComputed();
+    showWeaponAboveAltar(c.weaponId, !!c.offHandId);
+    typeSpeech('Speak the name you answer to—and seal the oath before the astrolabe.');
+    const names = window.DQ_NAMES[c.classId] || ['Traveler'];
+    const choices = names.map(nm => ({
+      id: `name-${nm}`,
+      label: `${nm} the ${c.trait.name} ${c.cls.name}`,
+      meta: 'Seal Oath',
+      action: () => finishRitual(nm),
+    }));
+    choices.push({ id: 'pack', label: 'Inspect Hero & Pack (Grimoire)', meta: 'I', action: () => openPause('hero') });
+    choices.push({ id: 'back', label: 'Change trait.', muted: true, action: () => showDialogueView('ritual-trait') });
+    renderChoices(choices);
+  }
+}
+
+function finishRitual(chosenName) {
+  hero.sealOath(chosenName);
+  const c = hero.getComputed();
+  state.voiceEnergy = 2.4;
+  state.dieSpinBoost = 7.0;
+  Audio.dieRoll(true);
+  updatePauseStatus();
+  typeSpeech(`So it is written: ${c.name}, ${c.cls.epithet}. Your ${c.main.name} and pack are bound in your Grimoire [I]. The Trial of Steel waits just ahead.`);
+  renderChoices([
+    { id: 'pack', label: 'Open Hero & Pack', meta: 'I / Menu', action: () => openPause('hero') },
+    { id: 'lore', label: 'Ask of the Lore & Rules', action: () => showDialogueView('lore') },
+    { id: 'roll', label: 'Cast the twenty-sided die.', action: () => askDM('Cast the twenty-sided die.', 'roll') },
+    { id: 'leave', label: 'Step back.', muted: true, action: closeConversation },
+  ]);
 }
 
 function choiceButtons() {
@@ -601,19 +804,6 @@ function selectChoiceIndex(idx, silent = false) {
   state.choiceIdx = ((idx % btns.length) + btns.length) % btns.length;
   btns.forEach((b, i) => b.classList.toggle('is-selected', i === state.choiceIdx));
   if (!silent) Audio.uiTick();
-}
-
-function handleChoice(c) {
-  if (c.id === 'leave') { closeConversation(); return; }
-  if (c.id === 'free') {
-    const form = $('ask-form');
-    form.hidden = false;
-    $('ask-input').focus();
-    Audio.uiTick();
-    return;
-  }
-  $('ask-form').hidden = true;
-  askDM(c.label, c.id);
 }
 
 function typeSpeech(text) {
@@ -631,7 +821,7 @@ function typeSpeech(text) {
       clearInterval(state.typingTimer);
       state.typingTimer = null;
     }
-  }, 18);
+  }, 16);
 }
 
 function finishTypingInstant() {
@@ -649,18 +839,14 @@ function openConversation() {
   state.voiceEnergy = 1.1;
   document.body.classList.add('is-dialogue');
   $('interact-cue').classList.remove('is-visible');
-  $('ask-form').hidden = true;
   Audio.chimeGreet();
-
-  const greet = 'Step closer to the lantern, traveler. Before the storm claims the ridge, ask what you wish of the dice—or the Barrow waiting beyond this hall.';
   $('drawer-source-label').textContent = brain.isLiveConfigured() ? 'Gemini Live' : 'Local Tome';
   if (xrSession && vrPanel) {
     vrPanel.group.visible = true;
-    vrPanel.setSpeech(greet, brain.isLiveConfigured() ? 'Gemini Live' : 'Local Tome');
+    vrPanel.setSpeech('Step closer to the lantern, traveler. Tell me what you wish to know of the dice—or the Barrow beyond this hall.', brain.isLiveConfigured() ? 'Gemini Live' : 'Local Tome');
   } else {
     $('dm-drawer').classList.add('is-open');
-    typeSpeech(greet);
-    selectChoiceIndex(0, true);
+    showDialogueView('root');
   }
 }
 
@@ -672,7 +858,9 @@ function closeConversation() {
   document.body.classList.remove('is-dialogue');
   $('dm-drawer').classList.remove('is-open');
   $('ask-form').hidden = true;
+  $('dm-speech').textContent = ''; // prevent ghost text lingering during close fade
   if (vrPanel) vrPanel.group.visible = false;
+  if (!hero.data.forged) hideWeaponShowcase();
 }
 
 async function askDM(text, promptId = '') {
@@ -683,8 +871,7 @@ async function askDM(text, promptId = '') {
 
   let rolledVal = null;
   if (promptId === 'roll') {
-    rolledVal = Math.floor(Math.random() * 20) + 1;
-    triggerTableRoll(rolledVal);
+    rolledVal = triggerTableRoll(null, true);
   } else {
     state.dieSpinBoost = 2.0;
   }
@@ -708,11 +895,16 @@ async function askDM(text, promptId = '') {
   pulseVR(0.28, 55);
 }
 
-function triggerTableRoll(forcedVal = null) {
+function triggerTableRoll(forcedVal = null, showCrest = true) {
   const val = forcedVal ?? (Math.floor(Math.random() * 20) + 1);
   state.dieSpinBoost = 10.5;
   state.voiceEnergy = 2.2;
   Audio.dieRoll(val >= 14);
+  if (showCrest) {
+    const h = hero.getComputed();
+    const mod = h.forged ? window.DQ_MOD(h.stats[h.main.stat]) : 0;
+    showRollCrest(val, mod, h.forged ? `${h.main.stat} Check` : 'Fate Cast');
+  }
   const pads = (navigator.getGamepads && navigator.getGamepads()) || [];
   for (const p of pads) {
     if (p?.connected && p.vibrationActuator?.playEffect) {
@@ -723,7 +915,7 @@ function triggerTableRoll(forcedVal = null) {
   return val;
 }
 
-// ---------- Pause / Grimoire Menu (Select / Menu / Esc / Tab) ----------
+// ---------- Pause / Grimoire Menu ----------
 function openPause(tab = 'pause') {
   state.pauseOpen = true;
   state.gTab = tab;
@@ -740,7 +932,9 @@ function closePause() {
 
 function renderGrimoire() {
   document.querySelectorAll('[data-g-tab]').forEach(btn => {
-    btn.classList.toggle('is-active', btn.dataset.gTab === state.gTab);
+    const active = btn.dataset.gTab === state.gTab;
+    btn.classList.toggle('is-active', active);
+    if (!active && document.activeElement === btn) btn.blur();
   });
   const pane = $('grimoire-pane');
   const r = brain.rules, q = brain.quest;
@@ -751,6 +945,7 @@ function renderGrimoire() {
       <h3 class="g-heading">Menu</h3>
       <button type="button" class="g-action" id="g-resume"><span>Resume</span><span>${g.b} / Esc</span></button>
       <button type="button" class="g-action" id="g-jump-dm"><span>Commune with The Voice</span><span>Walk</span></button>
+      <button type="button" class="g-action" id="g-hero"><span>Hero &amp; Pack</span><span>I</span></button>
       <button type="button" class="g-action" id="g-mute"><span>Audio</span><span>${Audio.muted ? 'Muted' : 'On'}</span></button>
       ${vrSupported ? `<button type="button" class="g-action" id="g-vr"><span>${xrSession ? 'Exit VR' : 'Enter VR (Quest)'}</span><span>WebXR</span></button>` : ''}
       <button type="button" class="g-action" id="g-fs"><span>Fullscreen</span><span>Toggle</span></button>
@@ -759,17 +954,13 @@ function renderGrimoire() {
         <div><span class="keycap">RS / Drag</span> Look / Snap-turn</div>
         <div><span class="keycap">${g.a}</span> Interact / Choose</div>
         <div><span class="keycap">${g.b}</span> Back / Close</div>
-        <div><span class="keycap">${g.x}</span> Roll table d20</div>
-        <div><span class="keycap">Menu / Select</span> Grimoire</div>
+        <div><span class="keycap">${g.x}</span> Roll d20 Crest</div>
+        <div><span class="keycap">I</span> Hero &amp; Pack</div>
       </div>
-      <p class="g-note" style="margin-top:6px;">Auto-detects Xbox, PlayStation, Switch Pro, Steam Deck &amp; Meta Quest 2/3 WebXR controllers.${vrSupported ? '' : ' Open over HTTPS in Quest Browser to unlock Enter VR.'}</p>
     `;
     $('g-resume').onclick = closePause;
-    $('g-jump-dm').onclick = () => {
-      closePause();
-      if (!state.awake) wakeUp();
-      state.autoWalking = true;
-    };
+    $('g-jump-dm').onclick = () => { closePause(); if (!state.awake) wakeUp(); state.autoWalking = true; };
+    $('g-hero').onclick = () => { state.gTab = 'hero'; renderGrimoire(); };
     $('g-mute').onclick = () => { Audio.toggleMute(); renderGrimoire(); };
     if (vrSupported) $('g-vr').onclick = toggleVRSession;
     $('g-fs').onclick = () => {
@@ -779,10 +970,59 @@ function renderGrimoire() {
     return;
   }
 
+  if (state.gTab === 'hero') {
+    const h = hero.getComputed();
+    if (!h.forged) {
+      pane.innerHTML = `
+        <h3 class="g-heading">Hero &amp; Pack</h3>
+        <div class="g-entry">You have not yet stepped before the obsidian altar to forge your hero.</div>
+        <div class="g-row"><button type="button" class="g-btn" id="g-start-ritual">Begin Awakening Ritual</button></div>
+      `;
+      $('g-start-ritual').onclick = () => {
+        closePause();
+        if (!state.awake) wakeUp();
+        state.pos.set(0, 1.78, TALK_STOP_Z - 0.1);
+        openConversation();
+        showDialogueView('ritual-class');
+      };
+      return;
+    }
+
+    const statCells = ['STR', 'DEX', 'CON', 'INT', 'WIS', 'CHA'].map(k => {
+      const m = window.DQ_MOD(h.stats[k]);
+      return `<div class="stat-cell"><div class="stat-cell-k">${k}</div><div class="stat-cell-v">${h.stats[k]}</div><div class="stat-cell-m">${window.DQ_FMT_MOD(m)}</div></div>`;
+    }).join('');
+
+    pane.innerHTML = `
+      <h3 class="g-heading">${h.name} · ${h.cls.name}</h3>
+      <p class="g-note">${h.trait.name} ${h.cls.epithet} &nbsp;·&nbsp; <strong>${h.hp} HP</strong> &nbsp;·&nbsp; <strong>AC ${h.ac}</strong> &nbsp;·&nbsp; <strong>+${h.atkMod} Hit</strong> &nbsp;·&nbsp; <strong>${h.gold} Gold</strong></p>
+      <div class="stat-strip">${statCells}</div>
+      <div class="equip-grid">
+        <div class="equip-slot"><div class="equip-k">Main Hand</div><div class="equip-v">${h.main.name}</div><div class="equip-s">${h.main.die} · ${h.main.kind}</div></div>
+        <div class="equip-slot"><div class="equip-k">Off Hand</div><div class="equip-v">${h.off ? h.off.name : '—'}</div><div class="equip-s">${h.off ? h.off.kind : (h.main.twoHanded ? 'Two-Handed Grip' : 'Empty')}</div></div>
+        <div class="equip-slot"><div class="equip-k">Armor</div><div class="equip-v">${h.cls.armor}</div><div class="equip-s">${h.cls.feature}</div></div>
+      </div>
+      <div class="g-entry"><strong>Swap Primary Weapon</strong>
+        <div class="g-row">${h.cls.weaponChoices.map(wid => `<button type="button" class="g-btn" data-equip-w="${wid}">${wid === h.weaponId ? '◆ ' : ''}${window.DQ_WEAPONS[wid].name}</button>`).join('')}</div>
+      </div>
+      <div class="g-entry"><strong>Pack</strong><br>${h.pack.map(it => `<strong>${it.name}</strong> ×${it.qty} — ${it.desc}`).join('<br>')}</div>
+    `;
+    pane.querySelectorAll('[data-equip-w]').forEach(btn => {
+      btn.onclick = () => {
+        hero.setWeapon(btn.dataset.equipW);
+        const updated = hero.getComputed();
+        showWeaponAboveAltar(updated.weaponId, !!updated.offHandId);
+        Audio.uiConfirm();
+        renderGrimoire();
+      };
+    });
+    return;
+  }
+
   if (state.gTab === 'voice') {
     pane.innerHTML = `
       <h3 class="g-heading">Live Voice · Google AI Studio</h3>
-      <p class="g-note">By default, The Voice draws directly from local <code>knowledge/rules-srd.json</code> and <code>starter-quest.json</code>. Paste a free-tier Google AI Studio API key to let it improvise live—stored <em>only</em> in this browser’s <code>localStorage</code>.</p>
+      <p class="g-note">By default, The Voice draws directly from local <code>knowledge/rules-srd.json</code> and <code>starter-quest.json</code>. Paste a free-tier Google AI Studio key to let it improvise live—stored <em>only</em> in this browser’s <code>localStorage</code>.</p>
       <label class="g-label" for="g-key">Google AI Studio Key</label>
       <input type="password" class="g-input" id="g-key" placeholder="AIza…" value="${brain.getApiKey()}">
       <label class="g-label" for="g-model">Model</label>
@@ -800,16 +1040,12 @@ function renderGrimoire() {
     `;
     $('g-model').value = brain.getModel();
     $('g-save-key').onclick = () => {
-      brain.setApiKey($('g-key').value);
-      brain.setModel($('g-model').value);
-      updatePauseStatus();
+      brain.setApiKey($('g-key').value); brain.setModel($('g-model').value); updatePauseStatus();
       $('g-key-status').textContent = brain.isLiveConfigured() ? `Saved (${brain.getModel()}).` : 'Cleared — Local Tome active.';
       Audio.uiConfirm();
     };
     $('g-test-key').onclick = async () => {
-      brain.setApiKey($('g-key').value);
-      brain.setModel($('g-model').value);
-      updatePauseStatus();
+      brain.setApiKey($('g-key').value); brain.setModel($('g-model').value); updatePauseStatus();
       $('g-key-status').textContent = 'Listening…';
       const res = await brain.testConnection();
       $('g-key-status').textContent = res.ok ? `Connected: “${res.message}”` : `Error: ${res.message}`;
@@ -848,12 +1084,6 @@ function renderGrimoire() {
       ${q.rooms.map(rm => `<div class="g-entry"><strong>Room ${rm.number} · ${rm.name}</strong><br>${rm.goal}</div>`).join('')}
       <p class="g-note">${q.inspiration}</p>
     `;
-  } else if (state.gTab === 'heroes') {
-    pane.innerHTML = `
-      <h3 class="g-heading">Starter Heroes</h3>
-      ${q.archetypes.map(h => `<div class="g-entry"><strong>${h.name}</strong> · ${h.hp} HP · AC ${h.ac}<br>${h.highlight}</div>`).join('')}
-      <div class="g-entry"><strong>Known Foes</strong><br>${q.foes.map(f => `<strong>${f.name}</strong> (${f.hp} HP, AC ${f.ac}): ${f.note}`).join('<br>')}</div>
-    `;
   }
 }
 
@@ -861,6 +1091,7 @@ function renderGrimoire() {
 function wakeUp() {
   if (state.awake) return;
   state.awake = true;
+  state.dollyTimer = 1.6;
   Audio.unlock();
   Audio.chimeGreet();
   $('awake-veil').classList.add('is-awake');
@@ -880,15 +1111,11 @@ document.querySelectorAll('[data-g-tab]').forEach(btn => {
 
 $('ask-form').addEventListener('submit', (e) => {
   e.preventDefault();
-  const inp = $('ask-input');
-  const val = inp.value.trim();
+  const inp = $('ask-input'); const val = inp.value.trim();
   if (!val) return;
-  inp.value = '';
-  $('ask-form').hidden = true;
-  askDM(val, '');
+  inp.value = ''; $('ask-form').hidden = true; askDM(val, '');
 });
 
-// Touch hold controls
 function bindTouchHold(id, key) {
   const btn = $(id); if (!btn) return;
   const set = (on) => { touchHold[key] = on; btn.classList.toggle('is-held', on); if (on) Audio.unlock(); };
@@ -899,12 +1126,9 @@ bindTouchHold('touch-fwd', 'fwd');
 bindTouchHold('touch-left', 'left');
 bindTouchHold('touch-right', 'right');
 
-// Drag look
 const canvas = $('scene-canvas');
 canvas.addEventListener('pointerdown', (e) => {
-  state.inputMode = 'pointer';
-  isDragging = true; lastDragX = e.clientX; lastDragY = e.clientY;
-  Audio.unlock();
+  isDragging = true; lastDragX = e.clientX; lastDragY = e.clientY; Audio.unlock();
 });
 window.addEventListener('pointermove', (e) => {
   if (!isDragging || !state.awake || state.pauseOpen) return;
@@ -916,14 +1140,12 @@ window.addEventListener('pointermove', (e) => {
 });
 window.addEventListener('pointerup', () => { isDragging = false; });
 
-// Keyboard
 window.addEventListener('keydown', (e) => {
   const tag = e.target?.tagName || '';
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
     if (e.key === 'Escape') { $('ask-form').hidden = true; e.target.blur(); }
     return;
   }
-
   if (e.key === 'Escape' || e.key === 'Tab') {
     e.preventDefault();
     if (state.pauseOpen) closePause();
@@ -931,13 +1153,14 @@ window.addEventListener('keydown', (e) => {
     else openPause('pause');
     return;
   }
-
-  if (!state.awake && (e.key === 'Enter' || e.key === ' ')) {
-    e.preventDefault(); wakeUp(); return;
+  if (e.key.toLowerCase() === 'i' && state.awake) {
+    if (state.pauseOpen && state.gTab === 'hero') closePause();
+    else openPause('hero');
+    return;
   }
+  if (!state.awake && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); wakeUp(); return; }
 
   keys.add(e.key.toLowerCase());
-
   if (state.talking && !state.pauseOpen) {
     if (e.key === 'ArrowDown' || e.key === 's') { e.preventDefault(); selectChoiceIndex(state.choiceIdx + 1); }
     else if (e.key === 'ArrowUp' || e.key === 'w') { e.preventDefault(); selectChoiceIndex(state.choiceIdx - 1); }
@@ -953,20 +1176,15 @@ window.addEventListener('keydown', (e) => {
     }
     return;
   }
-
-  if (e.key === 'Enter' && state.awake && !state.pauseOpen) {
-    if (Math.abs(state.pos.z - VOICE_POS.z) <= INTERACT_DIST + 1.2) openConversation();
+  if (e.key === 'Enter' && state.awake && !state.pauseOpen && Math.abs(state.pos.z - VOICE_POS.z) <= INTERACT_DIST + 1.2) {
+    openConversation();
   } else if (e.key.toLowerCase() === 'x' && state.awake && !state.pauseOpen) {
-    triggerTableRoll();
+    triggerTableRoll(null, true);
   }
 });
 window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 
-// Gamepad connect/disconnect
-window.addEventListener('gamepadconnected', (e) => {
-  state.padConnected = true;
-  applyGamepadUI(e.gamepad);
-});
+window.addEventListener('gamepadconnected', (e) => { state.padConnected = true; applyGamepadUI(e.gamepad); });
 window.addEventListener('gamepaddisconnected', () => {
   const next = Array.from((navigator.getGamepads && navigator.getGamepads()) || []).find(p => p?.connected);
   if (next) applyGamepadUI(next);
@@ -982,32 +1200,24 @@ function pollGamepad(nowMs) {
   const b = (i) => !!(pad.buttons[i]?.pressed);
   const pressed = (i) => b(i) && !prevPadButtons[i];
 
-  // Select / View (8) OR Menu / Start (9) opens the Grimoire / Pause Menu
-  if (pressed(8) || pressed(9)) {
-    if (state.pauseOpen) closePause();
-    else openPause('pause');
-  } else if (pressed(0)) { // A / Cross
+  if (pressed(8) || pressed(9)) { state.pauseOpen ? closePause() : openPause('pause'); }
+  else if (pressed(0)) {
     if (!state.awake) wakeUp();
-    else if (state.talking && !state.pauseOpen) {
-      if (!finishTypingInstant()) choiceButtons()[state.choiceIdx]?.click();
-    } else if (!state.pauseOpen && Math.abs(state.pos.z - VOICE_POS.z) <= INTERACT_DIST + 1.2) {
-      openConversation();
-    }
-  } else if (pressed(1)) { // B / Circle
+    else if (state.talking && !state.pauseOpen) { if (!finishTypingInstant()) choiceButtons()[state.choiceIdx]?.click(); }
+    else if (!state.pauseOpen && Math.abs(state.pos.z - VOICE_POS.z) <= INTERACT_DIST + 1.2) openConversation();
+  } else if (pressed(1)) {
     if (state.pauseOpen) closePause();
     else if (state.talking) closeConversation();
-  } else if (pressed(2) && state.awake && !state.pauseOpen) { // X / Square
+  } else if (pressed(2) && state.awake && !state.pauseOpen) {
     if (state.talking) askDM('Cast the twenty-sided die.', 'roll');
-    else triggerTableRoll();
-  } else if (pressed(3) && state.awake) { // Y / Triangle opens Rules Tome tab
-    if (state.pauseOpen && state.gTab === 'core') closePause();
-    else openPause('core');
-  } else if (state.pauseOpen && (pressed(4) || pressed(5))) { // LB / RB switch Grimoire tabs
-    const tabs = ['pause', 'core', 'combat', 'quest', 'heroes', 'voice'];
-    const next = (tabs.indexOf(state.gTab) + (pressed(5) ? 1 : -1) + tabs.length) % tabs.length;
-    state.gTab = tabs[next];
-    renderGrimoire();
-    Audio.uiTick();
+    else triggerTableRoll(null, true);
+  } else if (pressed(3) && state.awake) {
+    if (state.pauseOpen && state.gTab === 'hero') closePause();
+    else openPause('hero');
+  } else if (state.pauseOpen && (pressed(4) || pressed(5))) {
+    const tabs = ['pause', 'hero', 'core', 'combat', 'quest', 'voice'];
+    state.gTab = tabs[(tabs.indexOf(state.gTab) + (pressed(5) ? 1 : -1) + tabs.length) % tabs.length];
+    renderGrimoire(); Audio.uiTick();
   }
 
   const lx = Math.abs(pad.axes[0] || 0) > 0.2 ? pad.axes[0] : 0;
@@ -1020,11 +1230,8 @@ function pollGamepad(nowMs) {
     if (b(12) || ly < -0.55) dir = -1;
     else if (b(13) || ly > 0.55) dir = 1;
     if (dir) {
-      if (dir !== padRepeatDir) {
-        padRepeatDir = dir; padRepeatAt = nowMs + 340; selectChoiceIndex(state.choiceIdx + dir);
-      } else if (nowMs >= padRepeatAt) {
-        padRepeatAt = nowMs + 145; selectChoiceIndex(state.choiceIdx + dir);
-      }
+      if (dir !== padRepeatDir) { padRepeatDir = dir; padRepeatAt = nowMs + 340; selectChoiceIndex(state.choiceIdx + dir); }
+      else if (nowMs >= padRepeatAt) { padRepeatAt = nowMs + 145; selectChoiceIndex(state.choiceIdx + dir); }
     } else padRepeatDir = null;
   }
 
@@ -1043,11 +1250,23 @@ function animate(nowMs) {
     updateVRFrame(dt);
   } else {
     const gp = pollGamepad(nowMs);
-    if (state.awake && !state.pauseOpen) {
+    if (!state.awake) {
+      // Gentle cinematic title-screen camera drift
+      playerRig.position.set(Math.sin(t * 0.22) * 0.26, 0, 2.2 + Math.cos(t * 0.16) * 0.35);
+      playerRig.rotation.y = Math.sin(t * 0.14) * 0.035;
+      camera.position.set(0, 1.65 + Math.sin(t * 0.4) * 0.04, 0);
+      camera.rotation.set(0.03, 0, 0, 'YXZ');
+    } else if (!state.pauseOpen) {
+      if (state.dollyTimer > 0) {
+        state.dollyTimer = Math.max(0, state.dollyTimer - dt);
+        state.pos.z = Math.max(-0.6, state.pos.z - dt * 1.6);
+      }
+
       if (state.talking) {
-        state.pos.lerp(new THREE.Vector3(0, 1.78, TALK_STOP_Z - 0.1), Math.min(1, dt * 3.8));
+        // Frame astrolabe, 3D weapon & altar cleanly inside upper ~60% above compact dialogue!
+        state.pos.lerp(new THREE.Vector3(0, 1.72, TALK_STOP_Z + 0.15), Math.min(1, dt * 3.8));
         state.yaw += (0 - state.yaw) * Math.min(1, dt * 4);
-        state.pitch += (0.04 - state.pitch) * Math.min(1, dt * 4);
+        state.pitch += (-0.01 - state.pitch) * Math.min(1, dt * 4);
       } else {
         let forward = 0, strafe = 0, turn = 0;
         if (keys.has('w') || keys.has('arrowup') || touchHold.fwd) forward += 1;
@@ -1057,23 +1276,15 @@ function animate(nowMs) {
         if (keys.has('q') || keys.has('arrowleft') || touchHold.left) turn += 1;
         if (keys.has('e') || keys.has('arrowright') || touchHold.right) turn -= 1;
 
-        forward -= gp.moveZ;
-        strafe += gp.moveX;
-        turn -= gp.lookX * 1.3;
+        forward -= gp.moveZ; strafe += gp.moveX; turn -= gp.lookX * 1.3;
         state.pitch = Math.max(-0.42, Math.min(0.42, state.pitch - gp.lookY * dt * 1.3));
 
         if (state.autoWalking) {
-          const dz = TALK_STOP_Z - state.pos.z;
-          const dx = 0 - state.pos.x;
+          const dz = TALK_STOP_Z - state.pos.z, dx = 0 - state.pos.x;
           state.yaw += (0 - state.yaw) * Math.min(1, dt * 6);
-          state.pitch += (0.03 - state.pitch) * Math.min(1, dt * 5);
-          if (Math.hypot(dx, dz) < 0.65) {
-            state.autoWalking = false;
-            openConversation();
-          } else {
-            forward = 2.0;
-            state.pos.x += (dx / Math.max(0.1, Math.hypot(dx, dz))) * dt * 3.0;
-          }
+          state.pitch += (0.01 - state.pitch) * Math.min(1, dt * 5);
+          if (Math.hypot(dx, dz) < 0.65) { state.autoWalking = false; openConversation(); }
+          else { forward = 2.0; state.pos.x += (dx / Math.max(0.1, Math.hypot(dx, dz))) * dt * 3.0; }
         }
 
         state.yaw += turn * dt * 1.75;
@@ -1086,8 +1297,7 @@ function animate(nowMs) {
 
         const moving = Math.hypot(vx, vz) / Math.max(dt, 0.001);
         if (moving > 0.35) {
-          state.bobPhase += dt * 8.5;
-          state.stepAccum += moving * dt;
+          state.bobPhase += dt * 8.5; state.stepAccum += moving * dt;
           if (state.stepAccum >= 1.85) { state.stepAccum = 0; Audio.step(); }
         }
         state.pos.y = 1.65 + Math.sin(state.bobPhase) * (moving > 0.35 ? 0.045 : 0.008);
@@ -1098,70 +1308,81 @@ function animate(nowMs) {
       $('interact-cue').classList.toggle('is-visible', !state.talking && dist <= INTERACT_DIST + 1.2);
     }
 
-    playerRig.position.set(state.pos.x, 0, state.pos.z);
-    playerRig.rotation.y = state.yaw;
-    camera.position.set(0, state.pos.y, 0);
-    camera.rotation.set(state.pitch, 0, 0, 'YXZ');
+    if (state.awake) {
+      playerRig.position.set(state.pos.x, 0, state.pos.z);
+      playerRig.rotation.y = state.yaw;
+      camera.position.set(0, state.pos.y, 0);
+      camera.rotation.set(state.pitch, 0, 0, 'YXZ');
+    }
   }
 
-  // Flickering torches
+  // Flickering torches, billboard flame tongues & swaying banners
   torchLights.forEach(tl => {
-    tl.light.intensity = tl.base + Math.sin(t * 7.2 + tl.phase) * 1.1 + Math.sin(t * 16.4 + tl.phase) * 0.55;
+    tl.light.intensity = tl.base + Math.sin(t * 7.2 + tl.phase) * 1.2 + Math.sin(t * 16.4 + tl.phase) * 0.55;
   });
-  flameMeshes.forEach(fm => {
-    fm.mesh.scale.y = 0.92 + Math.sin(t * 11 + fm.phase) * 0.16;
-    fm.mesh.scale.x = 0.95 + Math.cos(t * 9 + fm.phase) * 0.08;
+  flameSprites.forEach(fs => {
+    const f = 1 + Math.sin(t * 10.5 + fs.phase) * 0.16 + Math.cos(t * 17 + fs.phase) * 0.08;
+    fs.sprite.scale.set(0.28 * (0.94 + Math.sin(t * 8 + fs.phase) * 0.07), fs.baseH * f, 1);
   });
-  if (lanternLight) lanternLight.intensity = 20 + Math.sin(t * 5.2) * 1.4;
+  banners.forEach(b => {
+    b.pivot.rotation.z = Math.sin(t * 0.9 + b.phase) * 0.03 * b.side;
+    b.pivot.rotation.x = Math.cos(t * 0.65 + b.phase) * 0.025;
+  });
+  if (lanternLight) lanternLight.intensity = 20 + Math.sin(t * 5.2) * 1.5;
+  if (godRay) godRay.material.opacity = 0.34 + Math.sin(t * 0.7) * 0.07 + state.voiceEnergy * 0.08;
 
-  // Abstract Living Brass Astrolabe animation (breathes & pulses when speaking!)
+  // Abstract Astrolabe animation
   state.voiceEnergy = Math.max(0, state.voiceEnergy - dt * 0.7);
   const pulse = 1 + state.voiceEnergy * 0.65;
   if (astrolabeGroup) {
-    astrolabeGroup.position.y = 2.48 + Math.sin(t * 1.2) * 0.07;
-    coreMesh.rotation.x += dt * 0.7 * pulse;
-    coreMesh.rotation.y += dt * 0.95 * pulse;
-    coreMesh.material.emissiveIntensity = 1.4 + Math.sin(t * 3.4) * 0.25 + state.voiceEnergy * 0.9;
-    const hScale = 2.1 + Math.sin(t * 2.8) * 0.14 + state.voiceEnergy * 0.55;
+    astrolabeGroup.position.y = 2.75 + Math.sin(t * 1.2) * 0.06;
+    coreMesh.rotation.x += dt * 0.7 * pulse; coreMesh.rotation.y += dt * 0.95 * pulse;
+    coreMesh.material.emissiveIntensity = 1.35 + Math.sin(t * 3.4) * 0.25 + state.voiceEnergy * 0.9;
+    const hScale = 2.1 + Math.sin(t * 2.8) * 0.14 + state.voiceEnergy * 0.5;
     coreHalo.scale.set(hScale, hScale, 1);
-
-    ringA.rotation.z += dt * 0.48 * pulse;
-    ringA.rotation.x = 0.55 + Math.sin(t * 0.7) * 0.18;
-    ringB.rotation.x -= dt * 0.34 * pulse;
-    ringB.rotation.y += dt * 0.26 * pulse;
-    ringC.rotation.z -= dt * 0.18 * pulse;
-    ringC.rotation.y = Math.sin(t * 0.45) * 0.3;
+    ringA.rotation.z += dt * 0.48 * pulse; ringA.rotation.x = 0.55 + Math.sin(t * 0.7) * 0.18;
+    ringB.rotation.x -= dt * 0.34 * pulse; ringB.rotation.y += dt * 0.26 * pulse;
+    ringC.rotation.z -= dt * 0.18 * pulse; ringC.rotation.y = Math.sin(t * 0.45) * 0.3;
     outerCrown.rotation.z += dt * 0.06;
   }
-  if (sanctuaryGlow) {
-    sanctuaryGlow.intensity = 17 + Math.sin(t * 3.0) * 1.5 + state.voiceEnergy * 8;
+  if (sanctuaryGlow) sanctuaryGlow.intensity = 18 + Math.sin(t * 3.0) * 1.5 + state.voiceEnergy * 8;
+
+  // Live 3D Weapon Showcase slow rotation
+  if (weaponShowcase?.visible) {
+    weaponShowcase.rotation.y += dt * 0.85;
+    weaponShowcase.position.y = 1.82 + Math.sin(t * 1.8) * 0.04;
   }
 
-  // Orbiting dice above the altar
+  // Orbiting dice above altar (glide gently toward lantern side when weapon hovers)
   if (heroD20) {
     state.dieSpinBoost = Math.max(0, state.dieSpinBoost - dt * 3.1);
     const spin = 0.45 + state.dieSpinBoost;
-    heroD20.rotation.x += dt * spin * 0.8;
-    heroD20.rotation.y += dt * spin * 1.1;
-    heroD20.position.y = 1.38 + Math.sin(t * 2.1) * 0.04 + Math.min(0.16, state.dieSpinBoost * 0.02);
+    heroD20.rotation.x += dt * spin * 0.8; heroD20.rotation.y += dt * spin * 1.1;
+    const targetDieX = weaponShowcase?.visible ? 0.56 : 0;
+    const targetDieY = weaponShowcase?.visible ? 1.42 : 1.46;
+    heroD20.position.x += (targetDieX - heroD20.position.x) * Math.min(1, dt * 4);
+    heroD20.position.y = targetDieY + Math.sin(t * 2.1) * 0.04 + Math.min(0.14, state.dieSpinBoost * 0.018);
     heroD20.material.emissiveIntensity = 0.5 + Math.min(1.4, state.dieSpinBoost * 0.22);
   }
+  // Keep orbiting dice cleanly spaced around heroD20
   diceOrbit.forEach(d => {
     const ang = t * d.speed + d.phase;
-    d.mesh.position.set(Math.cos(ang) * d.r, 1.38 + d.yOff + Math.sin(t * 2.4 + d.phase) * 0.03, TABLE_Z + 0.22 + Math.sin(ang) * d.r * 0.46);
+    const cx = heroD20 ? heroD20.position.x : 0;
+    d.mesh.position.set(cx + Math.cos(ang) * (weaponShowcase?.visible ? 0.28 : d.r), 1.44 + d.yOff + Math.sin(t * 2.4 + d.phase) * 0.03, TABLE_Z + 0.24 + Math.sin(ang) * 0.18);
     d.mesh.rotation.x += dt * 0.9; d.mesh.rotation.y += dt * 1.1;
   });
 
-  // Drifting golden embers
-  if (dustPoints) {
-    const attr = dustPoints.geometry.attributes.position;
+  // Rising golden embers & faster sanctuary sparks
+  [ [dustPoints, 0.11], [sparkPoints, 0.28] ].forEach(([pts, spd]) => {
+    if (!pts) return;
+    const attr = pts.geometry.attributes.position;
     for (let i = 0; i < attr.count; i++) {
-      let y = attr.getY(i) + dt * 0.11;
+      let y = attr.getY(i) + dt * spd;
       if (y > 4.8) y = 0.15;
       attr.setY(i, y);
     }
     attr.needsUpdate = true;
-  }
+  });
 
   document.body.dataset.exploring = (state.awake && !state.talking && !state.pauseOpen && !xrSession) ? 'true' : 'false';
   renderer.render(scene, camera);
@@ -1169,10 +1390,11 @@ function animate(nowMs) {
 
 // ---------- Boot ----------
 (async function boot() {
-  buildChoiceList();
   await brain.loadKnowledge();
   updatePauseStatus();
   if (initScene()) {
+    const h = hero.getComputed();
+    if (h.forged) showWeaponAboveAltar(h.weaponId, !!h.offHandId);
     renderer.setAnimationLoop(animate);
   }
 })();
