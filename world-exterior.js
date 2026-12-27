@@ -378,7 +378,7 @@ export class BlackwoodExterior {
     const s1 = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.34, 0.06), new THREE.MeshBasicMaterial({ map: makeTrailSignTexture('← BARROW MOUTH') }));
     s1.position.set(-0.74, 2.04, 0.09); s1.rotation.y = 0.22; sp.add(s1);
     const s2 = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.32, 0.06), new THREE.MeshBasicMaterial({ map: makeTrailSignTexture('TAVERN →') }));
-    s2.position.set(0.62, 1.66, 0.09); s2.rotation.y = -0.2; sp.add(s2);
+    s2.position.set(0.76, 1.66, 0.14); s2.rotation.y = -0.14; sp.add(s2);
     this.group.add(sp);
 
     // ---------- The Weary Traveler Medieval Timber Tavern ----------
@@ -502,11 +502,21 @@ export class BlackwoodExterior {
     }
     this.group.add(inn);
 
-    // ---------- Explorable Green-Torched Barrow Mouth (mound set cleanly behind arch!) ----------
-    const hill = new THREE.Mesh(new THREE.ConeGeometry(13.5, 11, 14), new THREE.MeshStandardMaterial({ color: 0x101720, roughness: 0.96 }));
-    hill.scale.set(1.25, 0.78, 0.72);
-    hill.position.set(this.barrowPos.x - 0.6, 3.6, this.barrowPos.z - 12.2);
+    // ---------- Explorable Green-Torched Barrow Mouth (low rounded mossy tumulus!) ----------
+    const hill = new THREE.Mesh(
+      new THREE.SphereGeometry(14, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      new THREE.MeshStandardMaterial({ color: 0x111a18, roughness: 0.96, metalness: 0.02 })
+    );
+    hill.scale.set(1.22, 0.44, 0.68);
+    hill.position.set(this.barrowPos.x - 0.3, -0.35, this.barrowPos.z - 12.6);
     this.group.add(hill);
+    // Flanking mossy boulders hugging the arch shoulders
+    for (const [ox, os] of [[-3.3, 1.05], [3.4, 0.95]]) {
+      const br = new THREE.Mesh(new THREE.DodecahedronGeometry(os, 0), rockMat);
+      br.scale.set(1.25, 0.78, 1.0);
+      br.position.set(this.barrowPos.x + ox, os * 0.35, this.barrowPos.z - 2.4);
+      this.group.add(br);
+    }
     const bArch = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.5, 8, 16, Math.PI), archMat);
     bArch.position.set(this.barrowPos.x, 0.6, this.barrowPos.z - 2.6);
     this.group.add(bArch);
@@ -561,6 +571,16 @@ export class BlackwoodExterior {
       this.group.add(p);
       this.pines.push({ mesh: p, phase: Math.random() * 10 });
     });
+
+    // ---------- Distant Misty Pine-Ridge Silhouette Ring (softens flat horizon!) ----------
+    const farPineMat = new THREE.MeshBasicMaterial({ color: 0x0b121e, transparent: true, opacity: 0.88 });
+    for (let i = 0; i < 36; i++) {
+      const ang = (i / 36) * Math.PI * 2;
+      const dist = 46 + (i % 3) * 5;
+      const fp = new THREE.Mesh(new THREE.ConeGeometry(3.2 + (i % 4) * 0.6, 9 + (i % 5) * 1.8, 6), farPineMat);
+      fp.position.set(Math.sin(ang) * dist, 4.2 + (i % 3) * 0.8, Math.cos(ang) * dist);
+      this.group.add(fp);
+    }
 
     // ---------- Slanted Rain / Sleet Streaks ----------
     const rainCount = 420;

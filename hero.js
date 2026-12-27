@@ -173,6 +173,9 @@
         offHandId: 'shield',
         gold: 10,
         pack: [],
+        questStage: 'sanctuary',
+        questNote: '',
+        trialCleared: false,
       };
     }
 
@@ -224,6 +227,18 @@
       this.data.forged = true;
       if (!this.data.pack.length) this.setClass(this.data.classId);
       this.save();
+    }
+
+    setQuest(stage, note, trialCleared) {
+      if (stage) this.data.questStage = stage;
+      if (typeof note === 'string') this.data.questNote = note;
+      if (typeof trialCleared === 'boolean') this.data.trialCleared = trialCleared;
+      this.save();
+    }
+
+    resetJourney() {
+      this.data = this._blank();
+      try { localStorage.removeItem(HERO_SAVE_KEY); } catch {}
     }
 
     getComputed() {

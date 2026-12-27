@@ -577,9 +577,12 @@ function showChapterCard(eyebrow, title, sub, durationMs = 2800) {
 function openGateAndEnterBlackwood() {
   closePause();
   closeConversation();
+  $('interact-cue').classList.remove('is-visible');
   if (trial?.active) exitTrial(false, true);
   state.realm = 'sanctuary';
   state.awake = true;
+  state.dollyTimer = 0;
+  state.autoWalking = false;
   if (exteriorWorld) exteriorWorld.group.visible = false;
   if (sanctuaryGroup) sanctuaryGroup.visible = true;
   if (altarGroup) altarGroup.visible = false;
@@ -589,7 +592,13 @@ function openGateAndEnterBlackwood() {
   hideWeaponShowcase();
   state.pos.set(0, 1.72, -19.2);
   state.yaw = 0;
-  state.pitch = 0.05;
+  state.pitch = 0.02;
+  if (playerRig && camera) {
+    playerRig.position.set(state.pos.x, 0, state.pos.z);
+    playerRig.rotation.y = state.yaw;
+    camera.position.set(0, state.pos.y, 0);
+    camera.rotation.set(state.pitch, 0, 0, 'YXZ');
+  }
   Audio.gateRumble();
   if (gateDoor) {
     gateDoor.visible = true;
@@ -609,6 +618,7 @@ function enterBlackwood() {
   state.gateOpening = 0;
   closePause();
   closeConversation();
+  $('interact-cue').classList.remove('is-visible');
   if (trial?.active) exitTrial(false, true);
   if (sanctuaryGroup) sanctuaryGroup.visible = false;
   if (altarGroup) altarGroup.visible = true;
@@ -677,8 +687,8 @@ function interactBlackwood() {
 
 function restByCampfire() {
   if (trial) {
-    trial.heroHp = trial.heroMaxHp;
-    trial.artUsed = false;
+    trial.heroHp = trial.heroMax;
+    trial.classArtUsed = false;
   }
   Audio.drinkChime();
   showChapterCard('Short Rest', 'Embers of Blackwood', 'HP Restored · Class Art Refreshed', 2200);
@@ -707,6 +717,7 @@ function openBarrowMouthEncounter() {
     Audio.dieRoll(ok);
     state.questStage = 'chapter1-complete';
     state.questNote = ok ? okMsg : failMsg;
+    hero.setQuest(state.questStage, state.questNote);
     typeSpeech(`${state.questNote} (Chapter I Checkpoint Complete — ready for Room 2 inside The Lantern Barrow!)`);
     showChapterCard('Chapter I Complete', h.name + ' · ' + h.cls.name, `AC ${h.ac} · +${h.atkMod} Hit · ${h.gold} Gold`, 3200);
     renderChoices([
@@ -762,6 +773,7 @@ function openBlacksmithEncounter() {
         hero.save();
       }
       state.questNote = okMsg;
+      hero.setQuest(state.questStage, state.questNote);
       typeSpeech(okMsg + ' (+Silvered Edge added to Pack!)');
     } else {
       if (!hero.data.pack.find(p => p.id === 'green-shard')) {
@@ -769,6 +781,7 @@ function openBlacksmithEncounter() {
         hero.save();
       }
       state.questNote = failMsg;
+      hero.setQuest(state.questStage, state.questNote);
       typeSpeech(failMsg + ' (Kept Green-Torch Shard in Pack.)');
     }
     renderChoices([
@@ -1102,6 +1115,7 @@ function exitTrial(won, silent = false) {
   openConversation();
   if (won) {
     state.questStage = 'trial-cleared';
+    hero.setQuest('trial-cleared', 'Trial of Steel cleared — Iron Threshold Gate unlocked.', true);
     typeSpeech('The Barrow Wraith-Knight lies in quiet shards. You carry the Silvered Barrow Key, fifteen gold, and a Sunstone Tonic. Behind the dais, the Iron Threshold Gate hums—ready to swing open onto storm-lashed Blackwood Ridge.');
     renderChoices([
       { id: 'enter-ext', label: 'Unlock the Iron Threshold Gate', meta: 'Blackwood Ridge', action: openGateAndEnterBlackwood },
@@ -1209,7 +1223,9 @@ function handleVRSelect(ctrl) {
     }
     return;
   }
-  if (Math.abs(state.pos.z - VOICE_POS.z) <= INTERACT_DIST + 2.4) openConversation();
+  if (state.realm === 'blackwood') {
+    if (getBlackwoodTarget()) interactBlackwood();
+  } else if (Math.abs(state.pos.z - VOICE_POS.z) <= INTERACT_DIST + 2.4) openConversation();
 }
 
 function pulseVR(strength = 0.35, ms = 60) {
@@ -1248,7 +1264,11 @@ function updateVRFrame(dt) {
     const prev = vrPrevButtons.get(key) || [];
     const pressed = (i) => !!(gp.buttons[i]?.pressed) && !prev[i];
     if (src.handedness === 'right') {
-      if (pressed(4) && !state.talking && Math.abs(state.pos.z - VOICE_POS.z) <= INTERACT_DIST + 2.4) openConversation();
+      if (pressed(4) && !state.talking) {
+        if (state.realm === 'blackwood') {
+          if (getBlackwoodTarget()) interactBlackwood();
+        } else if (Math.abs(state.pos.z - VOICE_POS.z) <= INTERACT_DIST + 2.4) openConversation();
+      }
       if (pressed(5) && state.talking) closeConversation();
       const rx = gp.axes[2] || 0;
       if (Math.abs(rx) > 0.62 && vrSnapCooldown <= 0) {
@@ -1263,8 +1283,15 @@ function updateVRFrame(dt) {
           camera.getWorldDirection(vrFwdVec); vrFwdVec.y = 0; vrFwdVec.normalize();
           vrRightVec.crossVectors(vrFwdVec, camera.up).normalize();
           vrMoveVec.set(0, 0, 0).addScaledVector(vrFwdVec, -ly).addScaledVector(vrRightVec, lx);
-          state.pos.x = Math.max(-2.15, Math.min(2.15, state.pos.x + vrMoveVec.x * 2.6 * dt));
-          state.pos.z = Math.max(TALK_STOP_Z - 0.1, Math.min(3.2, state.pos.z + vrMoveVec.z * 2.6 * dt));
+          const nx = state.pos.x + vrMoveVec.x * 2.6 * dt;
+          const nz = state.pos.z + vrMoveVec.z * 2.6 * dt;
+          if (state.realm === 'blackwood' && exteriorWorld) {
+            const cl = exteriorWorld.clampWalk(nx, nz);
+            state.pos.x = cl.x; state.pos.z = cl.z;
+          } else {
+            state.pos.x = Math.max(-2.15, Math.min(2.15, nx));
+            state.pos.z = Math.max(TALK_STOP_Z - 0.1, Math.min(3.2, nz));
+          }
           state.stepAccum += Math.hypot(vrMoveVec.x, vrMoveVec.z) * 2.6 * dt;
           if (state.stepAccum >= 1.85) { state.stepAccum = 0; Audio.step(); }
         }
@@ -1621,6 +1648,7 @@ function renderGrimoire() {
       <button type="button" class="g-action" id="g-mute"><span>Audio</span><span>${Audio.muted ? 'Muted' : 'On'}</span></button>
       ${vrSupported ? `<button type="button" class="g-action" id="g-vr"><span>${xrSession ? 'Exit VR' : 'Enter VR (Quest)'}</span><span>WebXR</span></button>` : ''}
       <button type="button" class="g-action" id="g-fs"><span>Fullscreen</span><span>Toggle</span></button>
+      <button type="button" class="g-action" id="g-reset"><span>Reset Journey</span><span id="g-reset-hint">New Run</span></button>
       <div class="g-grid" style="margin-top:12px;">
         <div><span class="keycap">LS / WASD</span> Walk</div>
         <div><span class="keycap">RS / Drag</span> Look / Snap-turn</div>
@@ -1647,6 +1675,24 @@ function renderGrimoire() {
     $('g-fs').onclick = () => {
       if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
       else document.exitFullscreen?.().catch(() => {});
+    };
+    let resetArmed = false;
+    $('g-reset').onclick = () => {
+      if (!resetArmed) {
+        resetArmed = true;
+        $('g-reset-hint').textContent = 'Click again to wipe';
+        return;
+      }
+      hero.resetJourney();
+      state.questStage = 'sanctuary';
+      state.questNote = '';
+      gateUnlocked = false;
+      if (gateDoor) gateDoor.visible = false;
+      hideWeaponShowcase();
+      returnToSanctuary();
+      closePause();
+      updatePauseStatus();
+      showChapterCard('New Journey', 'The Lantern Hall', 'Forge Your Hero', 2200);
     };
     return;
   }
@@ -2068,7 +2114,7 @@ function animate(nowMs) {
         const dist = Math.abs(state.pos.z - VOICE_POS.z);
         Audio.setProximity(Math.max(0, Math.min(1, 1 - (dist - 4.5) / 22)));
         $('interact-cue').querySelector('.interact-label').textContent = 'Commune';
-        $('interact-cue').classList.toggle('is-visible', !state.talking && !trial?.active && dist <= INTERACT_DIST + 1.2);
+        $('interact-cue').classList.toggle('is-visible', !state.talking && !trial?.active && state.gateOpening <= 0 && dist <= INTERACT_DIST + 1.2);
       }
     }
 
@@ -2198,6 +2244,16 @@ function animate(nowMs) {
   updatePauseStatus();
   if (initScene()) {
     const h = hero.getComputed();
+    if (h.questStage) state.questStage = h.questStage;
+    if (h.questNote) state.questNote = h.questNote;
+    if (h.trialCleared || (h.pack || []).some(p => p.id === 'barrow-key')) {
+      gateUnlocked = true;
+      if (gateDoor) {
+        gateDoor.visible = true;
+        const seal = gateDoor.getObjectByName('seal');
+        if (seal) seal.material.emissiveIntensity = 1.6;
+      }
+    }
     if (h.forged) showWeaponAboveAltar(h.weaponId, !!h.offHandId);
     renderer.setAnimationLoop(animate);
   }
