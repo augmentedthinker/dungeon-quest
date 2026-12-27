@@ -294,3 +294,41 @@ export function makeGodRayTexture() {
   ctx.fillRect(0, 0, 128, 256);
   return new THREE.CanvasTexture(c);
 }
+
+// Dark veined-obsidian altar top (eliminates blinding flat white PMREM glare)
+export function makeObsidianTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#151821';
+  ctx.fillRect(0, 0, 512, 256);
+
+  // Subtle smoky slate clouding
+  for (let i = 0; i < 24; i++) {
+    const x = Math.random() * 512, y = Math.random() * 256;
+    const rg = ctx.createRadialGradient(x, y, 4, x, y, 50 + Math.random() * 80);
+    rg.addColorStop(0, Math.random() > 0.4 ? 'rgba(42,48,66,0.34)' : 'rgba(10,12,18,0.4)');
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rg;
+    ctx.fillRect(0, 0, 512, 256);
+  }
+
+  // Delicate gold & quartz mineral veins
+  for (let v = 0; v < 9; v++) {
+    ctx.strokeStyle = v % 3 === 0 ? 'rgba(218,174,96,0.22)' : 'rgba(140,158,192,0.16)';
+    ctx.lineWidth = v % 3 === 0 ? 1.5 : 1.0;
+    ctx.beginPath();
+    let x = Math.random() * 512, y = Math.random() * 256;
+    ctx.moveTo(x, y);
+    for (let s = 0; s < 6; s++) {
+      x += (Math.random() - 0.35) * 90;
+      y += (Math.random() - 0.5) * 52;
+      ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}

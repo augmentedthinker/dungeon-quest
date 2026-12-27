@@ -9,8 +9,11 @@ import {
   makeFlameTexture,
   makeBannerTexture,
   makeGodRayTexture,
+  makeObsidianTexture,
 } from './world-fx.js';
 import { buildWeaponModel } from './weapons.js';
+import { BarrowSentinel } from './foe.js';
+import { CombatFX, TrialEngine } from './combat.js';
 
 // ---------- State & Constants ----------
 const Audio = window.CorridorAudio;
@@ -52,7 +55,10 @@ const $ = (id) => document.getElementById(id);
 let renderer, scene, camera, playerRig;
 let torchLights = [], flameSprites = [], banners = [];
 let astrolabeGroup, coreMesh, coreHalo, ringA, ringB, ringC, outerCrown;
-let weaponShowcase = null, currentWeaponKey = '';
+let weaponShowcase = null, summonRing = null, currentWeaponKey = '';
+let viewModelGroup = null, viewModelKey = '', vmLunge = 0, vmGuard = 0;
+let sentinel = null, combatFX = null, trial = null, gateDoor = null, gateUnlocked = false;
+let combatBusy = false, hitStop = 0, camShake = 0, combatIdx = 0;
 let heroD20, diceOrbit = [];
 let lanternLight, dustPoints, sparkPoints, sanctuaryGlow, godRay;
 let isDragging = false, lastDragX = 0, lastDragY = 0;
@@ -267,14 +273,20 @@ function initScene() {
   godRay.position.set(0, 3.1, -22.8);
   scene.add(godRay);
 
-  // Carved obsidian altar with beveled brass inlay + contact shadows
+  // Carved obsidian altar with veined-obsidian texture (roughness ~0.62 stops glare!)
   const altarShadow = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.0), shadowMat);
   altarShadow.rotation.x = -Math.PI / 2; altarShadow.position.set(0, 0.305, TABLE_Z); scene.add(altarShadow);
 
-  const tableTop = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.14, 1.18), new THREE.MeshStandardMaterial({ color: 0x1e222c, roughness: 0.3, metalness: 0.46 }));
+  const obsidianTex = makeObsidianTexture();
+  const tableTop = new THREE.Mesh(
+    new THREE.BoxGeometry(2.68, 0.14, 1.18),
+    new THREE.MeshStandardMaterial({ map: obsidianTex, roughness: 0.62, metalness: 0.24 })
+  );
   tableTop.position.set(0, 1.06, TABLE_Z); scene.add(tableTop);
-  const tableTrim = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.035, 1.22), brassMat);
-  tableTrim.position.set(0, 1.13, TABLE_Z); scene.add(tableTrim);
+  const tableApron = new THREE.Mesh(new THREE.BoxGeometry(2.48, 0.1, 1.0), trimMat);
+  tableApron.position.set(0, 0.96, TABLE_Z); scene.add(tableApron);
+  const tableTrim = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.032, 1.22), brassMat);
+  tableTrim.position.set(0, 1.125, TABLE_Z); scene.add(tableTrim);
 
   for (const lx of [-0.98, 0.98]) {
     const leg = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.86, 0.78), trimMat);
@@ -317,11 +329,49 @@ function initScene() {
   // Abstract Mythic Entity: The Voice of the Lantern
   buildVoiceAstrolabe(brassMat);
 
-  // Live 3D Weapon Showcase container (cleanly in front of astrolabe, above altar!)
+  // Live 3D Weapon Showcase container (raised cleanly above altar with brass summon ring!)
   weaponShowcase = new THREE.Group();
-  weaponShowcase.position.set(0, 1.82, TABLE_Z + 0.68);
+  weaponShowcase.position.set(0, 2.08, TABLE_Z + 0.62);
   weaponShowcase.visible = false;
   scene.add(weaponShowcase);
+
+  summonRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.42, 0.48, 40),
+    new THREE.MeshBasicMaterial({ color: 0xf0be67, side: THREE.DoubleSide, transparent: true, opacity: 0.62 })
+  );
+  summonRing.rotation.x = -Math.PI / 2;
+  summonRing.position.set(0, 1.28, TABLE_Z + 0.62);
+  summonRing.visible = false;
+  scene.add(summonRing);
+
+  // Act II: Barrow Sentinel & Combat VFX & Awakening Iron Threshold Gate (Act III hook!)
+  sentinel = new BarrowSentinel();
+  scene.add(sentinel.group);
+  combatFX = new CombatFX(scene);
+  trial = new TrialEngine(hero);
+
+  // First-person combat weapon viewmodel attached to camera
+  viewModelGroup = new THREE.Group();
+  viewModelGroup.position.set(0.44, -0.34, -0.82);
+  viewModelGroup.rotation.set(0.18, -0.32, -0.1);
+  viewModelGroup.visible = false;
+  camera.add(viewModelGroup);
+
+  // Heavy Iron Threshold Gate embedded in the far apse (awakens after defeating Sentinel!)
+  gateDoor = new THREE.Group();
+  gateDoor.position.set(0, 0.22, -25.4);
+  const gFrame = new THREE.Mesh(new THREE.BoxGeometry(2.7, 3.6, 0.24), ironMat);
+  gFrame.position.y = 1.8;
+  gateDoor.add(gFrame);
+  const gSeal = new THREE.Mesh(
+    new THREE.TorusGeometry(0.66, 0.045, 10, 32),
+    new THREE.MeshStandardMaterial({ color: 0xf0be67, emissive: 0x3b8be8, emissiveIntensity: 0.0, roughness: 0.3, metalness: 0.8 })
+  );
+  gSeal.name = 'seal';
+  gSeal.position.set(0, 1.8, 0.16);
+  gateDoor.add(gSeal);
+  gateDoor.visible = false;
+  scene.add(gateDoor);
 
   // Orbiting polyhedral dice above altar
   heroD20 = new THREE.Mesh(
@@ -445,14 +495,345 @@ function showWeaponAboveAltar(weaponId, includeShield = false) {
   if (currentWeaponKey === key && weaponShowcase.visible) return;
   currentWeaponKey = key;
   while (weaponShowcase.children.length) weaponShowcase.remove(weaponShowcase.children[0]);
-  const model = buildWeaponModel(weaponId, includeShield);
-  weaponShowcase.add(model);
+  weaponShowcase.add(buildWeaponModel(weaponId, includeShield));
   weaponShowcase.visible = true;
+  if (summonRing) summonRing.visible = true;
 }
 
 function hideWeaponShowcase() {
   if (weaponShowcase) weaponShowcase.visible = false;
+  if (summonRing) summonRing.visible = false;
   currentWeaponKey = '';
+}
+
+function syncViewModel() {
+  if (!viewModelGroup) return;
+  const h = hero.getComputed();
+  const key = `${h.weaponId}:${h.offHandId ? 1 : 0}`;
+  if (viewModelKey !== key) {
+    viewModelKey = key;
+    while (viewModelGroup.children.length) viewModelGroup.remove(viewModelGroup.children[0]);
+    const wm = buildWeaponModel(h.weaponId, !!h.offHandId);
+    wm.scale.setScalar(0.56);
+    viewModelGroup.add(wm);
+  }
+}
+
+function spawnCallout(text, cls = '') {
+  const layer = $('callout-layer');
+  const el = document.createElement('div');
+  el.className = 'dmg-pop' + (cls ? ' ' + cls : '');
+  el.textContent = text;
+  layer.appendChild(el);
+  setTimeout(() => el.remove(), 1100);
+}
+
+function showBanner(eyebrow, title, sub, durationMs = 1800) {
+  $('cb-eyebrow').textContent = eyebrow;
+  $('cb-title').textContent = title;
+  $('cb-sub').textContent = sub || '';
+  const b = $('combat-banner');
+  b.classList.add('is-open');
+  if (durationMs > 0) setTimeout(() => b.classList.remove('is-open'), durationMs);
+}
+
+// ---------- Act II: Trial of Steel Combat Flow ----------
+function startTrial() {
+  if (!hero.data.forged) {
+    showDialogueView('ritual-class');
+    return;
+  }
+  closeConversation();
+  hideWeaponShowcase();
+  if (astrolabeGroup) astrolabeGroup.visible = false;
+  if (heroD20) heroD20.visible = false;
+  diceOrbit.forEach(d => { d.mesh.visible = false; });
+
+  trial.reset();
+  trial.active = true;
+  document.body.classList.add('is-combat');
+  combatBusy = false;
+  $('interact-cue').classList.remove('is-visible');
+  sentinel.spawn();
+  sentinel.setTelegraph(trial.intent.kind === 'heavy');
+  syncViewModel();
+  if (viewModelGroup) viewModelGroup.visible = true;
+
+  $('combat-hud').classList.add('is-open');
+  $('combat-subbar').hidden = true;
+  updateCombatHUD();
+
+  const init = trial.rollInitiative();
+  showRollCrest(init.d20, init.mod, `Initiative · ${init.heroFirst ? 'You Go First' : 'Sentinel First'}`);
+  showBanner('Act II · Trial of Steel', 'Barrow Sentinel', init.heroFirst ? `Initiative ${init.total} vs ${init.enemyInit} — Your Strike` : `Initiative ${init.total} vs ${init.enemyInit} — Brace!`, 1800);
+  $('combat-log').textContent = trial.intent.label;
+  Audio.steelClang(true);
+
+  if (!init.heroFirst) {
+    combatBusy = true;
+    setTimeout(runEnemyTurn, 1950);
+  }
+}
+
+function updateCombatHUD() {
+  const h = hero.getComputed();
+  $('c-hero-name').textContent = h.name;
+  $('c-hero-ac').textContent = `AC ${h.ac + (trial.guarding ? 2 : 0) + (trial.arcaneWard ? 5 : 0)}`;
+  $('c-hero-hp').textContent = `${trial.heroHp} / ${trial.heroMax}`;
+  const hpPct = Math.max(0, (trial.heroHp / trial.heroMax) * 100);
+  $('c-hero-fill').style.width = `${hpPct}%`;
+  $('c-hero-chip').style.width = `${hpPct}%`;
+  $('c-hero-status').textContent = trial.arcaneWard ? 'Arcane Ward (+5)' : (trial.guarding ? 'Guarding (+2)' : (trial.advantageNext ? 'Advantage Ready' : 'Ready'));
+
+  $('c-foe-hp').textContent = `${trial.enemyHp} / ${trial.enemyMax}`;
+  const foePct = Math.max(0, (trial.enemyHp / trial.enemyMax) * 100);
+  $('c-foe-fill').style.width = `${foePct}%`;
+  $('c-foe-chip').style.width = `${foePct}%`;
+  $('c-foe-intent').textContent = trial.over ? (trial.victory ? 'Shattered' : 'Victorious') : (trial.intent.kind === 'heavy' ? '⚠ Heavy Cleave' : (trial.intent.kind === 'guard' ? 'Iron Guard' : 'Swift Slash'));
+
+  const g = GLYPH_MAPS[state.padFamily] || GLYPH_MAPS.xbox;
+  const artLabel = h.classId === 'fighter' ? 'Second Wind' : (h.classId === 'rogue' ? 'Shadow Feint' : 'Arcane Lance');
+  const artSub = trial.classArtUsed ? 'Spent' : (h.classId === 'fighter' ? 'Heal 1d10+2' : (h.classId === 'rogue' ? 'Adv + Sneak' : 'Ward + 2d4+2'));
+  const potions = (h.pack || []).filter(p => p.id === 'draught' || p.id === 'sunstone').reduce((a, b) => a + b.qty, 0);
+
+  const actions = $('combat-actions');
+  actions.innerHTML = '';
+  const defs = [
+    { id: 'strike', key: g.a, name: 'Strike', sub: `${h.main.name.split(' ').pop()} · ${h.main.die}`, disabled: combatBusy || trial.turn !== 'hero' || trial.over },
+    { id: 'art',    key: g.x, name: artLabel, sub: artSub, disabled: combatBusy || trial.turn !== 'hero' || trial.classArtUsed || trial.over },
+    { id: 'guard',  key: g.y, name: 'Guard', sub: '+2 AC · Disadv', disabled: combatBusy || trial.turn !== 'hero' || trial.over },
+    { id: 'pack',   key: g.b, name: 'Pack & Swap', sub: `${potions} Tonic · Gear`, disabled: combatBusy || trial.turn !== 'hero' || trial.over },
+  ];
+  defs.forEach((d, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'c-btn' + (idx === combatIdx ? ' is-selected' : '');
+    btn.dataset.cAction = d.id;
+    btn.disabled = d.disabled;
+    btn.innerHTML = `<span class="keycap">${d.key}</span><span>${d.name}<span class="c-btn-meta">${d.sub}</span></span>`;
+    btn.onclick = () => runCombatAction(d.id);
+    actions.appendChild(btn);
+  });
+}
+
+function playWeaponVFX(weaponId) {
+  const hitPos = new THREE.Vector3(0, 1.72, -19.9);
+  if (weaponId === 'staff') {
+    Audio.fireWhoosh();
+    combatFX.projectile(0xffa030, new THREE.Vector3(0.45, 1.5, -16.2), hitPos, false);
+    combatFX.sparks(0xffb848, hitPos, 20);
+  } else if (weaponId === 'shortbow') {
+    Audio.bowTwang();
+    combatFX.projectile(0xf0e6ce, new THREE.Vector3(0.45, 1.5, -16.2), hitPos, true);
+    combatFX.sparks(0xffe0a2, hitPos, 12);
+  } else if (weaponId === 'warhammer') {
+    Audio.steelClang(true);
+    combatFX.shockwave(0xffc262, new THREE.Vector3(0, 0.36, -20.1));
+    combatFX.sparks(0xffc864, hitPos, 24);
+  } else {
+    Audio.steelClang(false);
+    combatFX.slashArc(weaponId === 'spellblade' ? 0x8cd4ff : 0xffe29c, hitPos);
+    combatFX.sparks(weaponId === 'spellblade' ? 0x9ed8ff : 0xffd27a, hitPos, 16);
+  }
+}
+
+function runCombatAction(id) {
+  if (!trial.active || combatBusy || trial.turn !== 'hero' || trial.over) return;
+  const sub = $('combat-subbar');
+
+  if (id === 'pack') {
+    sub.hidden = !sub.hidden;
+    if (!sub.hidden) {
+      const h = hero.getComputed();
+      const potions = (h.pack || []).filter(p => (p.id === 'draught' || p.id === 'sunstone') && p.qty > 0);
+      sub.innerHTML = '';
+      if (potions.length) {
+        const pb = document.createElement('button');
+        pb.type = 'button'; pb.className = 'g-btn';
+        pb.textContent = `Drink ${potions[0].name} (×${potions[0].qty})`;
+        pb.onclick = () => {
+          sub.hidden = true;
+          const used = trial.useDraught();
+          if (used) {
+            Audio.drinkChime();
+            spawnCallout(`+${used.heal} HP`, 'is-heal');
+            $('combat-log').textContent = `You drank ${used.name} (+${used.heal} HP).`;
+            combatBusy = true;
+            updateCombatHUD();
+            setTimeout(runEnemyTurn, 950);
+          }
+        };
+        sub.appendChild(pb);
+      }
+      h.cls.weaponChoices.forEach(wid => {
+        if (wid === h.weaponId) return;
+        const wb = document.createElement('button');
+        wb.type = 'button'; wb.className = 'g-btn';
+        wb.textContent = `Swap → ${window.DQ_WEAPONS[wid].name}`;
+        wb.onclick = () => {
+          hero.setWeapon(wid);
+          syncViewModel();
+          Audio.steelClang(false);
+          $('combat-log').textContent = `Equipped ${window.DQ_WEAPONS[wid].name}!`;
+          sub.hidden = true;
+          updateCombatHUD();
+        };
+        sub.appendChild(wb);
+      });
+    }
+    return;
+  }
+
+  sub.hidden = true;
+
+  if (id === 'strike') {
+    combatBusy = true;
+    vmLunge = 1;
+    const res = trial.heroStrike();
+    showRollCrest(res.chosen, res.mod, res.isCrit ? 'Critical!' : (res.isHit ? 'Hit!' : 'Missed'));
+    playWeaponVFX(res.weaponId);
+
+    setTimeout(() => {
+      if (res.isHit) {
+        hitStop = 0.06; camShake = res.isCrit ? 0.24 : 0.12;
+        sentinel.triggerHit();
+        spawnCallout(res.isCrit ? `CRIT -${res.dmg}!` : `-${res.dmg}`, res.isCrit ? 'is-crit' : '');
+        $('combat-log').textContent = `${res.isCrit ? 'CRITICAL HIT! ' : ''}Hit for ${res.dmg} damage! (${res.chosen}${window.DQ_FMT_MOD(res.mod)} = ${res.total} vs AC ${trial.enemyAc})`;
+      } else {
+        spawnCallout('MISS', 'is-miss');
+        $('combat-log').textContent = `Your strike glances wide (${res.chosen}${window.DQ_FMT_MOD(res.mod)} = ${res.total}).`;
+      }
+      updateCombatHUD();
+      if (trial.over && trial.victory) handleTrialVictory();
+      else setTimeout(runEnemyTurn, 900);
+    }, 140);
+    return;
+  }
+
+  if (id === 'art') {
+    const res = trial.heroClassArt();
+    if (res.kind === 'heal') {
+      Audio.drinkChime();
+      spawnCallout(`+${res.amount} HP`, 'is-heal');
+      $('combat-log').textContent = res.text;
+      combatBusy = true;
+      updateCombatHUD();
+      setTimeout(runEnemyTurn, 950);
+    } else if (res.kind === 'feint') {
+      Audio.bowTwang();
+      spawnCallout('ADVANTAGE', 'is-heal');
+      $('combat-log').textContent = res.text;
+      updateCombatHUD(); // rogue keeps turn!
+    } else {
+      combatBusy = true;
+      Audio.fireWhoosh();
+      combatFX.projectile(0x82ccff, new THREE.Vector3(0.45, 1.5, -16.2), new THREE.Vector3(0, 1.72, -19.9), false);
+      combatFX.sparks(0x9ee0ff, new THREE.Vector3(0, 1.72, -19.9), 22);
+      hitStop = 0.06; camShake = 0.14;
+      sentinel.triggerHit();
+      spawnCallout(`-${res.dmg}`, 'is-crit');
+      $('combat-log').textContent = res.text;
+      updateCombatHUD();
+      if (trial.over && trial.victory) handleTrialVictory();
+      else setTimeout(runEnemyTurn, 950);
+    }
+    return;
+  }
+
+  if (id === 'guard') {
+    Audio.shieldBlock();
+    vmGuard = 1;
+    const res = trial.heroGuard();
+    $('combat-log').textContent = res.text;
+    combatBusy = true;
+    updateCombatHUD();
+    setTimeout(runEnemyTurn, 850);
+  }
+}
+
+function runEnemyTurn() {
+  if (!trial.active || trial.over) { combatBusy = false; return; }
+  const res = trial.enemyTurn();
+  if (!res) { combatBusy = false; return; }
+
+  if (res.kind === 'guard') {
+    sentinel.triggerGuard();
+    Audio.shieldBlock();
+    $('combat-log').textContent = res.text;
+    combatBusy = false;
+    updateCombatHUD();
+    return;
+  }
+
+  sentinel.triggerAttack();
+  setTimeout(() => {
+    if (res.isHit) {
+      Audio.steelClang(res.kind === 'heavy');
+      camShake = res.kind === 'heavy' ? 0.28 : 0.16;
+      spawnCallout(`-${res.dmg}`, 'is-hero');
+      $('combat-log').textContent = `Barrow Sentinel strikes for ${res.dmg}! (${res.chosen} → ${res.total} vs AC ${res.targetAc})`;
+    } else {
+      Audio.shieldBlock();
+      spawnCallout(res.blocked ? 'BLOCKED' : 'PARRIED', 'is-miss');
+      $('combat-log').textContent = res.blocked ? 'Your guard turns the blade aside!' : 'The Sentinel’s cleaver whistles past your shoulder!';
+    }
+    sentinel.setTelegraph(trial.intent.kind === 'heavy');
+    updateCombatHUD();
+
+    if (trial.over && !trial.victory) {
+      showBanner('Fallen in Steel', 'Try Again', 'The lantern catches you before darkness claims you.', 0);
+      setTimeout(() => {
+        $('combat-banner').classList.remove('is-open');
+        exitTrial(false);
+      }, 2400);
+    } else {
+      combatBusy = false;
+      updateCombatHUD();
+    }
+  }, 260);
+}
+
+function handleTrialVictory() {
+  combatBusy = false;
+  Audio.sentinelShatter();
+  sentinel.triggerDefeat();
+  trial.grantVictoryLoot();
+  gateUnlocked = true;
+  if (gateDoor) {
+    gateDoor.visible = true;
+    const seal = gateDoor.getObjectByName('seal');
+    if (seal) seal.material.emissiveIntensity = 1.6;
+  }
+  showBanner('Trial Cleared', 'Sentinel Shattered', '+15 Gold · Silvered Barrow Key · Sunstone Tonic', 0);
+  $('combat-log').textContent = 'The Iron Threshold Gate awakens behind the sanctuary dais.';
+  setTimeout(() => {
+    $('combat-banner').classList.remove('is-open');
+    exitTrial(true);
+  }, 3200);
+}
+
+function exitTrial(won) {
+  trial.active = false;
+  document.body.classList.remove('is-combat');
+  combatBusy = false;
+  $('combat-hud').classList.remove('is-open');
+  $('combat-subbar').hidden = true;
+  if (viewModelGroup) viewModelGroup.visible = false;
+  sentinel.hide();
+  if (astrolabeGroup) astrolabeGroup.visible = true;
+  if (heroD20) heroD20.visible = true;
+  diceOrbit.forEach(d => { d.mesh.visible = true; });
+  updatePauseStatus();
+  openConversation();
+  if (won) {
+    typeSpeech('The Barrow Sentinel lies in quiet shards. You carry the Silvered Barrow Key, fifteen gold, and a Sunstone Tonic. Behind the dais, the Iron Threshold Gate hums—ready to open onto storm-lashed Blackwood Ridge.');
+    renderChoices([
+      { id: 'pack', label: 'Inspect Loot in Hero & Pack', meta: 'I / Key', action: () => openPause('hero') },
+      { id: 'rematch', label: 'Spar Again (Trial of Steel)', meta: '3D Duel', action: startTrial },
+      { id: 'lore', label: 'Ask of the Lore & Rules', action: () => showDialogueView('lore') },
+      { id: 'leave', label: 'Step back toward the Gate.', muted: true, action: closeConversation },
+    ]);
+  }
 }
 
 function onResize() {
@@ -657,6 +1038,12 @@ function showDialogueView(view) {
       typeSpeech('Step closer to the lantern, traveler. Before the storm claims the ridge, forge your hero—or ask what you wish of the Barrow.');
     }
     renderChoices([
+      ...(h.forged ? [{
+        id: 'trial',
+        label: trial?.cleared ? 'Re-enter the Trial of Steel' : 'Begin the Trial of Steel',
+        meta: '3D Duel',
+        action: startTrial,
+      }] : []),
       {
         id: 'ritual',
         label: h.forged ? 'Reforge hero & inspect weapons' : 'Begin the Awakening Ritual',
@@ -772,23 +1159,30 @@ function showDialogueView(view) {
       meta: 'Seal Oath',
       action: () => finishRitual(nm),
     }));
-    choices.push({ id: 'pack', label: 'Inspect Hero & Pack (Grimoire)', meta: 'I', action: () => openPause('hero') });
+    choices.push({ id: 'custom-name', label: 'Speak your own name…', meta: 'Custom', action: () => {
+      $('ask-form').dataset.mode = 'name';
+      $('ask-input').placeholder = 'Type your hero’s name…';
+      $('ask-form').hidden = false;
+      $('ask-input').focus();
+    }});
     choices.push({ id: 'back', label: 'Change trait.', muted: true, action: () => showDialogueView('ritual-trait') });
     renderChoices(choices);
   }
 }
 
 function finishRitual(chosenName) {
+  $('ask-form').dataset.mode = '';
+  $('ask-input').placeholder = 'Whisper your own question…';
   hero.sealOath(chosenName);
   const c = hero.getComputed();
   state.voiceEnergy = 2.4;
   state.dieSpinBoost = 7.0;
   Audio.dieRoll(true);
   updatePauseStatus();
-  typeSpeech(`So it is written: ${c.name}, ${c.cls.epithet}. Your ${c.main.name} and pack are bound in your Grimoire [I]. The Trial of Steel waits just ahead.`);
+  typeSpeech(`So it is written: ${c.name}, ${c.cls.epithet}. Your ${c.main.name} and pack are bound in your Grimoire [I]. Step into the Trial of Steel whenever you are ready.`);
   renderChoices([
+    { id: 'trial', label: 'Begin the Trial of Steel', meta: '3D Duel', action: startTrial },
     { id: 'pack', label: 'Open Hero & Pack', meta: 'I / Menu', action: () => openPause('hero') },
-    { id: 'lore', label: 'Ask of the Lore & Rules', action: () => showDialogueView('lore') },
     { id: 'roll', label: 'Cast the twenty-sided die.', action: () => askDM('Cast the twenty-sided die.', 'roll') },
     { id: 'leave', label: 'Step back.', muted: true, action: closeConversation },
   ]);
@@ -933,8 +1327,9 @@ function closePause() {
 function renderGrimoire() {
   document.querySelectorAll('[data-g-tab]').forEach(btn => {
     const active = btn.dataset.gTab === state.gTab;
-    btn.classList.toggle('is-active', active);
-    if (!active && document.activeElement === btn) btn.blur();
+    btn.classList.remove('is-active');
+    if (active) btn.classList.add('is-active');
+    else if (document.activeElement === btn) btn.blur();
   });
   const pane = $('grimoire-pane');
   const r = brain.rules, q = brain.quest;
@@ -1005,15 +1400,25 @@ function renderGrimoire() {
       <div class="g-entry"><strong>Swap Primary Weapon</strong>
         <div class="g-row">${h.cls.weaponChoices.map(wid => `<button type="button" class="g-btn" data-equip-w="${wid}">${wid === h.weaponId ? '◆ ' : ''}${window.DQ_WEAPONS[wid].name}</button>`).join('')}</div>
       </div>
-      <div class="g-entry"><strong>Pack</strong><br>${h.pack.map(it => `<strong>${it.name}</strong> ×${it.qty} — ${it.desc}`).join('<br>')}</div>
+      <div class="g-entry"><strong>Pack</strong><br>${h.pack.map(it => {
+        const usable = it.id === 'draught' || it.id === 'sunstone';
+        return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;"><span><strong>${it.name}</strong> ×${it.qty} — ${it.desc}</span>${usable ? `<button type="button" class="g-btn" data-use-item="${it.id}" style="padding:4px 10px;">Sip</button>` : ''}</div>`;
+      }).join('')}</div>
     `;
     pane.querySelectorAll('[data-equip-w]').forEach(btn => {
       btn.onclick = () => {
         hero.setWeapon(btn.dataset.equipW);
         const updated = hero.getComputed();
         showWeaponAboveAltar(updated.weaponId, !!updated.offHandId);
+        syncViewModel();
         Audio.uiConfirm();
         renderGrimoire();
+      };
+    });
+    pane.querySelectorAll('[data-use-item]').forEach(btn => {
+      btn.onclick = () => {
+        const res = trial.useDraught();
+        if (res) { Audio.drinkChime(); renderGrimoire(); }
       };
     });
     return;
@@ -1113,7 +1518,11 @@ $('ask-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const inp = $('ask-input'); const val = inp.value.trim();
   if (!val) return;
-  inp.value = ''; $('ask-form').hidden = true; askDM(val, '');
+  inp.value = '';
+  const isName = $('ask-form').dataset.mode === 'name';
+  $('ask-form').hidden = true;
+  if (isName) finishRitual(val);
+  else askDM(val, '');
 });
 
 function bindTouchHold(id, key) {
@@ -1176,6 +1585,19 @@ window.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (trial?.active && !state.pauseOpen) {
+    if (e.key === '1') runCombatAction('strike');
+    else if (e.key === '2' || e.key.toLowerCase() === 'x') runCombatAction('art');
+    else if (e.key === '3' || e.key.toLowerCase() === 'y') runCombatAction('guard');
+    else if (e.key === '4' || e.key.toLowerCase() === 'b') runCombatAction('pack');
+    else if (e.key === 'ArrowRight') { combatIdx = (combatIdx + 1) % 4; updateCombatHUD(); }
+    else if (e.key === 'ArrowLeft') { combatIdx = (combatIdx + 3) % 4; updateCombatHUD(); }
+    else if (e.key === 'Enter' || e.key === ' ') {
+      const ids = ['strike', 'art', 'guard', 'pack'];
+      runCombatAction(ids[combatIdx]);
+    }
+    return;
+  }
   if (e.key === 'Enter' && state.awake && !state.pauseOpen && Math.abs(state.pos.z - VOICE_POS.z) <= INTERACT_DIST + 1.2) {
     openConversation();
   } else if (e.key.toLowerCase() === 'x' && state.awake && !state.pauseOpen) {
@@ -1201,6 +1623,14 @@ function pollGamepad(nowMs) {
   const pressed = (i) => b(i) && !prevPadButtons[i];
 
   if (pressed(8) || pressed(9)) { state.pauseOpen ? closePause() : openPause('pause'); }
+  else if (trial?.active && !state.pauseOpen) {
+    if (pressed(0)) { runCombatAction('strike'); }
+    else if (pressed(2)) { runCombatAction('art'); }
+    else if (pressed(3)) { runCombatAction('guard'); }
+    else if (pressed(1)) { runCombatAction('pack'); }
+    else if (pressed(15)) { combatIdx = (combatIdx + 1) % 4; updateCombatHUD(); Audio.uiTick(); }
+    else if (pressed(14)) { combatIdx = (combatIdx + 3) % 4; updateCombatHUD(); Audio.uiTick(); }
+  }
   else if (pressed(0)) {
     if (!state.awake) wakeUp();
     else if (state.talking && !state.pauseOpen) { if (!finishTypingInstant()) choiceButtons()[state.choiceIdx]?.click(); }
@@ -1262,7 +1692,11 @@ function animate(nowMs) {
         state.pos.z = Math.max(-0.6, state.pos.z - dt * 1.6);
       }
 
-      if (state.talking) {
+      if (trial?.active) {
+        state.pos.lerp(new THREE.Vector3(0, 1.72, -15.4), Math.min(1, dt * 3.8));
+        state.yaw += (0 - state.yaw) * Math.min(1, dt * 5);
+        state.pitch += (0.04 - state.pitch) * Math.min(1, dt * 5);
+      } else if (state.talking) {
         // Frame astrolabe, 3D weapon & altar cleanly inside upper ~60% above compact dialogue!
         state.pos.lerp(new THREE.Vector3(0, 1.72, TALK_STOP_Z + 0.15), Math.min(1, dt * 3.8));
         state.yaw += (0 - state.yaw) * Math.min(1, dt * 4);
@@ -1305,15 +1739,41 @@ function animate(nowMs) {
 
       const dist = Math.abs(state.pos.z - VOICE_POS.z);
       Audio.setProximity(Math.max(0, Math.min(1, 1 - (dist - 4.5) / 22)));
-      $('interact-cue').classList.toggle('is-visible', !state.talking && dist <= INTERACT_DIST + 1.2);
+      $('interact-cue').classList.toggle('is-visible', !state.talking && !trial?.active && dist <= INTERACT_DIST + 1.2);
     }
 
     if (state.awake) {
-      playerRig.position.set(state.pos.x, 0, state.pos.z);
+      const sx = camShake > 0 ? (Math.random() - 0.5) * camShake : 0;
+      const sy = camShake > 0 ? (Math.random() - 0.5) * camShake * 0.7 : 0;
+      camShake = Math.max(0, camShake - dt * 1.4);
+      playerRig.position.set(state.pos.x + sx, sy, state.pos.z);
       playerRig.rotation.y = state.yaw;
       camera.position.set(0, state.pos.y, 0);
       camera.rotation.set(state.pitch, 0, 0, 'YXZ');
     }
+  }
+
+  // Hit-stop micro-freeze for visceral combat impacts
+  if (hitStop > 0) {
+    hitStop = Math.max(0, hitStop - dt);
+    renderer.render(scene, camera);
+    return;
+  }
+
+  if (sentinel) sentinel.update(dt, t);
+  if (combatFX) combatFX.update(dt);
+  if (viewModelGroup?.visible) {
+    vmLunge = Math.max(0, vmLunge - dt * 4.2);
+    vmGuard = Math.max(0, vmGuard - dt * 1.6);
+    viewModelGroup.position.set(
+      0.44 - vmGuard * 0.24 - vmLunge * 0.14,
+      -0.34 + Math.sin(t * 2.2) * 0.012 + vmGuard * 0.14 + vmLunge * 0.1,
+      -0.82 - vmLunge * 0.42
+    );
+    viewModelGroup.rotation.set(0.18 + vmLunge * 0.7, -0.32 + vmGuard * 0.55, -0.1 + vmGuard * 0.35);
+  }
+  if (summonRing?.visible) {
+    summonRing.rotation.z += dt * 0.6;
   }
 
   // Flickering torches, billboard flame tongues & swaying banners
@@ -1350,7 +1810,7 @@ function animate(nowMs) {
   // Live 3D Weapon Showcase slow rotation
   if (weaponShowcase?.visible) {
     weaponShowcase.rotation.y += dt * 0.85;
-    weaponShowcase.position.y = 1.82 + Math.sin(t * 1.8) * 0.04;
+    weaponShowcase.position.y = 2.08 + Math.sin(t * 1.8) * 0.04;
   }
 
   // Orbiting dice above altar (glide gently toward lantern side when weapon hovers)

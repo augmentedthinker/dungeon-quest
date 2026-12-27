@@ -162,6 +162,59 @@
       const base = isHigh ? [523.25, 659.25, 783.99, 1046.5] : [349.23, 440, 523.25];
       base.forEach((f, i) => setTimeout(() => this.tone(f, 0.55, 0.055, 'triangle'), i * 65));
     }
+
+    _noise(dur, freq, type = 'bandpass', vol = 0.2, q = 1.2) {
+      if (this.muted || !this.ctx || !this.noiseBuf || this.ctx.state !== 'running') return;
+      const now = this.ctx.currentTime;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const f = this.ctx.createBiquadFilter();
+      f.type = type; f.frequency.setValueAtTime(freq, now); f.Q.value = q;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(vol, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      src.connect(f); f.connect(g); g.connect(this.master);
+      src.start(now, Math.random() * 1.1, dur + 0.02);
+    }
+
+    steelClang(heavy = false) {
+      this.unlock();
+      this._noise(heavy ? 0.22 : 0.14, heavy ? 900 : 1850, 'bandpass', heavy ? 0.26 : 0.2, 2.2);
+      this.tone(heavy ? 180 : 620, heavy ? 0.28 : 0.18, heavy ? 0.14 : 0.09, 'sawtooth');
+      setTimeout(() => this.tone(heavy ? 120 : 940, 0.14, 0.06, 'triangle'), 30);
+    }
+
+    fireWhoosh() {
+      this.unlock();
+      this._noise(0.38, 620, 'bandpass', 0.24, 0.85);
+      this.tone(190, 0.34, 0.08, 'sawtooth');
+    }
+
+    bowTwang() {
+      this.unlock();
+      this.tone(320, 0.18, 0.11, 'triangle');
+      this._noise(0.1, 2400, 'highpass', 0.1, 1.5);
+    }
+
+    shieldBlock() {
+      this.unlock();
+      this.tone(240, 0.16, 0.13, 'square');
+      this._noise(0.12, 520, 'lowpass', 0.22, 1.0);
+    }
+
+    drinkChime() {
+      this.unlock();
+      this.tone(523.25, 0.24, 0.08, 'sine');
+      setTimeout(() => this.tone(659.25, 0.3, 0.08, 'sine'), 80);
+      setTimeout(() => this.tone(783.99, 0.38, 0.07, 'triangle'), 160);
+    }
+
+    sentinelShatter() {
+      this.unlock();
+      this._noise(0.55, 1400, 'highpass', 0.28, 0.9);
+      this.tone(130, 0.55, 0.16, 'sawtooth');
+      setTimeout(() => this.dieRoll(true), 240);
+    }
   }
 
   global.CorridorAudio = new CorridorAudio();

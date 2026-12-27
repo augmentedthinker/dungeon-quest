@@ -289,6 +289,9 @@ button {
   opacity: 1;
   transform: translateY(0) scale(1);
 }
+body.is-combat .roll-crest {
+  top: clamp(104px, 14vh, 128px);
+}
 .roll-crest.is-crit { color: #ffe588; border-color: #ffd75e; }
 .roll-crest.is-miss { color: #f28f82; border-color: rgba(242, 143, 130, 0.72); }
 .roll-crest.is-good { color: #9de8b8; border-color: rgba(115, 201, 148, 0.72); }
@@ -617,7 +620,7 @@ button {
   letter-spacing: 0.04em;
   color: var(--ink-soft);
   border-left: 2px solid transparent;
-  transition: color 0.14s, background 0.14s, border-color 0.14s;
+  background: transparent;
 }
 .g-tab:hover,
 .g-tab:focus-visible {
@@ -628,7 +631,7 @@ button {
 .g-tab.is-active {
   color: var(--gold-bright);
   border-left-color: var(--gold);
-  background: rgba(230, 186, 108, 0.12);
+  background: rgba(230, 186, 108, 0.14);
 }
 
 .grimoire-pane {
@@ -808,7 +811,238 @@ button {
   color: var(--ink-muted);
 }
 
+/* ---------- Act II: Trial of Steel Minimalist Combat HUD ---------- */
+.combat-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 19;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(18px, 3vh, 30px) var(--safe) clamp(18px, 3.2vh, 34px);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.32s ease, visibility 0.32s ease;
+}
+.combat-hud.is-open {
+  opacity: 1;
+  visibility: visible;
+}
+.combat-hud .combat-actions-wrap,
+.combat-hud .combat-subbar,
+.combat-hud .combat-actions {
+  pointer-events: auto;
+}
+
+.combat-plates {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 18px;
+  max-width: 1120px;
+  width: 100%;
+  margin: 0 auto;
+  padding-right: 44px;
+}
+
+.combat-plate {
+  width: min(300px, 44vw);
+  background: linear-gradient(180deg, rgba(8, 10, 16, 0.84) 0%, rgba(6, 8, 13, 0.72) 100%);
+  border-top: 1px solid rgba(230, 186, 108, 0.56);
+  border-bottom: 1px solid rgba(230, 186, 108, 0.25);
+  padding: 10px 14px 9px;
+}
+.combat-plate--foe {
+  border-top-color: rgba(110, 224, 165, 0.52);
+  text-align: right;
+}
+
+.cp-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.combat-plate--foe .cp-head { flex-direction: row-reverse; }
+.cp-name {
+  font-family: var(--font-display);
+  font-size: 0.96rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.cp-ac {
+  font-family: var(--font-ui);
+  font-size: 0.68rem;
+  letter-spacing: 0.12em;
+  color: var(--gold);
+}
+.cp-bar {
+  position: relative;
+  height: 7px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+.cp-chip {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 100%;
+  background: #f0be67;
+  transition: width 0.55s ease 0.16s;
+}
+.cp-fill {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  transition: width 0.2s ease;
+}
+.cp-fill--hero { background: linear-gradient(90deg, #327e53, #73d29b); }
+.cp-fill--foe  { background: linear-gradient(90deg, #9f2d26, #df6848); }
+.cp-sub {
+  margin-top: 5px;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-ui);
+  font-size: 0.69rem;
+  color: var(--ink-soft);
+}
+.combat-plate--foe .cp-sub { flex-direction: row-reverse; }
+
+.combat-banner {
+  align-self: center;
+  text-align: center;
+  padding: 18px 40px;
+  background: linear-gradient(90deg, transparent 0%, rgba(4, 5, 10, 0.88) 25%, rgba(4, 5, 10, 0.88) 75%, transparent 100%);
+  border-top: 1px solid rgba(230, 186, 108, 0.58);
+  border-bottom: 1px solid rgba(230, 186, 108, 0.58);
+  opacity: 0;
+  transform: scale(0.95);
+  pointer-events: none;
+  transition: opacity 0.3s ease, transform 0.35s ease;
+}
+.combat-banner.is-open { opacity: 1; transform: scale(1); }
+.cb-eyebrow {
+  font-family: var(--font-ui);
+  font-size: 0.7rem;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+.cb-title {
+  font-family: var(--font-display);
+  font-size: clamp(1.8rem, 4vw, 3rem);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--gold-bright);
+  margin: 4px 0;
+}
+.cb-sub {
+  font-family: var(--font-ui);
+  font-size: 0.84rem;
+  color: var(--ink-soft);
+}
+
+.combat-actions-wrap {
+  max-width: 900px;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.combat-log-line {
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: clamp(0.95rem, 1.5vw, 1.12rem);
+  color: var(--ink);
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.96);
+  min-height: 1.4em;
+}
+
+.combat-subbar {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.combat-subbar[hidden] { display: none; }
+
+.combat-actions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.c-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 13px;
+  background: rgba(8, 10, 16, 0.86);
+  border: 1px solid rgba(230, 186, 108, 0.28);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 0.96rem;
+  text-align: left;
+  transition: border-color 0.14s, background 0.14s, transform 0.12s;
+}
+.c-btn:hover:not(:disabled),
+.c-btn.is-selected {
+  border-color: var(--gold-bright);
+  background: rgba(38, 30, 20, 0.92);
+  color: var(--gold-bright);
+  transform: translateY(-1px);
+}
+.c-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.c-btn-meta {
+  display: block;
+  font-family: var(--font-ui);
+  font-size: 0.68rem;
+  color: var(--ink-muted);
+  margin-top: 1px;
+}
+
+/* Floating damage callouts */
+.callout-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 21;
+}
+.dmg-pop {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  transform: translate(-50%, 0);
+  font-family: var(--font-display);
+  font-size: clamp(1.8rem, 4vw, 3.1rem);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #fff3d2;
+  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.92);
+  animation: popFloat 1.05s ease-out forwards;
+}
+.dmg-pop.is-crit { color: #ffda66; font-size: clamp(2.2rem, 4.6vw, 3.6rem); }
+.dmg-pop.is-heal { color: #78e0a4; }
+.dmg-pop.is-hero { left: 32%; top: 52%; color: #ff8e7a; }
+.dmg-pop.is-miss { color: #9ea4b2; font-size: clamp(1.3rem, 2.5vw, 1.9rem); }
+
+@keyframes popFloat {
+  0%   { opacity: 0; transform: translate(-50%, 10px) scale(0.8); }
+  18%  { opacity: 1; transform: translate(-50%, -12px) scale(1.08); }
+  100% { opacity: 0; transform: translate(-50%, -68px) scale(0.95); }
+}
+
 @media (max-width: 720px) {
+  .combat-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .combat-plates { flex-direction: column; gap: 8px; padding-right: 38px; }
+  .combat-plate { width: 100%; text-align: left; }
+  .combat-plate--foe .cp-head, .combat-plate--foe .cp-sub { flex-direction: row; }
   .dialogue-stage { max-height: 48vh; }
   .stat-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .equip-grid { grid-template-columns: 1fr; }

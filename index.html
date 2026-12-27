@@ -59,6 +59,44 @@
     </div>
   </div>
 
+  <!-- Act II: Trial of Steel Minimalist Combat HUD -->
+  <section class="combat-hud" id="combat-hud" aria-label="Trial of Steel combat interface">
+    <div class="combat-plates">
+      <div class="combat-plate">
+        <div class="cp-head">
+          <span class="cp-name" id="c-hero-name">Hero</span>
+          <span class="cp-ac" id="c-hero-ac">AC 16</span>
+        </div>
+        <div class="cp-bar"><div class="cp-chip" id="c-hero-chip"></div><div class="cp-fill cp-fill--hero" id="c-hero-fill"></div></div>
+        <div class="cp-sub"><span id="c-hero-status">Ready</span><span id="c-hero-hp">12 / 12</span></div>
+      </div>
+
+      <div class="combat-plate combat-plate--foe">
+        <div class="cp-head">
+          <span class="cp-name">Barrow Sentinel</span>
+          <span class="cp-ac">AC 13</span>
+        </div>
+        <div class="cp-bar"><div class="cp-chip" id="c-foe-chip"></div><div class="cp-fill cp-fill--foe" id="c-foe-fill"></div></div>
+        <div class="cp-sub"><span id="c-foe-intent">Raising cleaver…</span><span id="c-foe-hp">30 / 30</span></div>
+      </div>
+    </div>
+
+    <div class="combat-banner" id="combat-banner">
+      <div class="cb-eyebrow" id="cb-eyebrow">Act II · Trial of Steel</div>
+      <div class="cb-title" id="cb-title">Draw Steel</div>
+      <div class="cb-sub" id="cb-sub"></div>
+    </div>
+
+    <div class="combat-actions-wrap">
+      <div class="combat-log-line" id="combat-log">Choose your action.</div>
+      <div class="combat-subbar" id="combat-subbar" hidden></div>
+      <div class="combat-actions" id="combat-actions"></div>
+    </div>
+  </section>
+
+  <!-- Floating Damage / Status Callouts -->
+  <div class="callout-layer" id="callout-layer" aria-hidden="true"></div>
+
   <!-- Minimalist In-World Proximity Prompt (Elden Ring / Skyrim style) -->
   <button type="button" class="interact-prompt" id="interact-cue">
     <span class="keycap" data-glyph="a">A</span>
