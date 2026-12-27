@@ -25,8 +25,9 @@ const state = {
   awake: false,
   talking: false,
   realm: 'sanctuary',   // 'sanctuary' | 'blackwood'
-  questStage: 'sanctuary', // 'sanctuary' | 'trial-cleared' | 'blackwood-hook' | 'ready-barrow'
+  questStage: 'sanctuary', // 'sanctuary' | 'trial-cleared' | 'blackwood-hook' | 'ready-barrow' | 'chapter1-complete'
   questNote: '',
+  extTarget: null,
   gateOpening: 0,
   dialogueView: 'root', // 'root' | 'lore' | 'ritual-class' | 'ritual-weapon' | 'ritual-trait' | 'ritual-name'
   autoWalking: false,
@@ -143,7 +144,7 @@ function initScene() {
   playerRig.position.set(state.pos.x, 0, state.pos.z);
   scene.add(playerRig);
 
-  camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 80);
+  camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 220);
   camera.position.set(0, 1.65, 0);
   playerRig.add(camera);
 
@@ -388,6 +389,14 @@ function initScene() {
   rdMesh.position.set(-0.66, 1.8, 0); rightDoor.add(rdMesh);
   gateDoor.add(leftDoor, rightDoor);
 
+  // Cool twilight moonlight glow revealed when the twin iron doors swing wide
+  const gateMoonGlow = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.65, 3.55),
+    new THREE.MeshBasicMaterial({ color: 0x7cb0f2, transparent: true, opacity: 0.72 })
+  );
+  gateMoonGlow.position.set(0, 1.8, -0.14);
+  gateDoor.add(gateMoonGlow);
+
   const gSeal = new THREE.Mesh(
     new THREE.TorusGeometry(0.66, 0.045, 10, 32),
     new THREE.MeshStandardMaterial({ color: 0xf0be67, emissive: 0x3b8be8, emissiveIntensity: 0.0, roughness: 0.3, metalness: 0.8 })
@@ -566,25 +575,43 @@ function showChapterCard(eyebrow, title, sub, durationMs = 2800) {
 }
 
 function openGateAndEnterBlackwood() {
+  closePause();
   closeConversation();
+  if (trial?.active) exitTrial(false, true);
+  state.realm = 'sanctuary';
+  state.awake = true;
+  if (exteriorWorld) exteriorWorld.group.visible = false;
+  if (sanctuaryGroup) sanctuaryGroup.visible = true;
+  if (altarGroup) altarGroup.visible = false;
+  if (astrolabeGroup) astrolabeGroup.visible = false;
+  if (heroD20) heroD20.visible = false;
+  diceOrbit.forEach(d => { d.mesh.visible = false; });
+  hideWeaponShowcase();
+  state.pos.set(0, 1.72, -19.2);
+  state.yaw = 0;
+  state.pitch = 0.05;
   Audio.gateRumble();
   if (gateDoor) {
     gateDoor.visible = true;
+    if (leftDoor) leftDoor.rotation.y = 0;
+    if (rightDoor) rightDoor.rotation.y = 0;
     const seal = gateDoor.getObjectByName('seal');
-    if (seal) seal.material.emissiveIntensity = 2.4;
+    if (seal) seal.material.emissiveIntensity = 2.6;
   }
-  state.gateOpening = 1.35;
-  showChapterCard('Chapter I', 'The Road to Blackwood', 'The Lantern Barrow Awaits', 3200);
-  setTimeout(() => enterBlackwood(), 1250);
+  state.gateOpening = 1.9;
+  setTimeout(() => showChapterCard('Chapter I', 'The Road to Blackwood', 'The Lantern Barrow Awaits', 3200), 650);
+  setTimeout(() => enterBlackwood(), 1750);
 }
 
 function enterBlackwood() {
   state.realm = 'blackwood';
+  state.extTarget = null;
   state.gateOpening = 0;
   closePause();
   closeConversation();
   if (trial?.active) exitTrial(false, true);
   if (sanctuaryGroup) sanctuaryGroup.visible = false;
+  if (altarGroup) altarGroup.visible = true;
   if (astrolabeGroup) astrolabeGroup.visible = false;
   if (heroD20) heroD20.visible = false;
   diceOrbit.forEach(d => { d.mesh.visible = false; });
@@ -593,10 +620,11 @@ function enterBlackwood() {
   hideWeaponShowcase();
   if (exteriorWorld) exteriorWorld.group.visible = true;
   scene.fog.color.setHex(0x0b1224);
-  scene.fog.density = 0.026;
+  scene.fog.density = 0.022;
   state.pos.copy(exteriorWorld.spawnPos);
   state.yaw = 0;
   state.pitch = 0.04;
+  Audio.setRealm('blackwood');
   Audio.thunder();
   document.querySelector('.portrait-medallion img').src = './img/tavern-portrait.jpg';
   document.querySelector('.speaker-name').textContent = 'The Blacksmith · The Weary Traveler';
@@ -604,9 +632,11 @@ function enterBlackwood() {
 
 function returnToSanctuary() {
   state.realm = 'sanctuary';
+  state.extTarget = null;
   closeConversation();
   if (exteriorWorld) exteriorWorld.group.visible = false;
   if (sanctuaryGroup) sanctuaryGroup.visible = true;
+  if (altarGroup) altarGroup.visible = true;
   if (astrolabeGroup) astrolabeGroup.visible = true;
   if (heroD20) heroD20.visible = true;
   diceOrbit.forEach(d => { d.mesh.visible = true; });
@@ -617,9 +647,83 @@ function returnToSanctuary() {
   state.pos.set(0, 1.65, -14.5);
   state.yaw = 0;
   state.pitch = 0.02;
+  Audio.setRealm('sanctuary');
   document.querySelector('.portrait-medallion img').src = './img/dm-portrait.jpg';
   document.querySelector('.speaker-name').textContent = 'The Voice of the Lantern';
   showChapterCard('Sanctuary', 'The Lantern Hall', 'Return Anytime', 2000);
+}
+
+function getBlackwoodTarget() {
+  if (!exteriorWorld) return null;
+  const dists = [
+    { id: 'tavern',   label: 'The Weary Traveler', d: Math.hypot(state.pos.x - exteriorWorld.tavernDoor.x, state.pos.z - exteriorWorld.tavernDoor.z), max: 6.4 },
+    { id: 'campfire', label: 'Rest by Fire',       d: Math.hypot(state.pos.x - exteriorWorld.campfirePos.x, state.pos.z - exteriorWorld.campfirePos.z), max: 3.6 },
+    { id: 'barrow',   label: 'The Lantern Barrow', d: Math.hypot(state.pos.x - exteriorWorld.barrowPos.x, state.pos.z - exteriorWorld.barrowPos.z), max: 5.8 },
+    { id: 'arch',     label: 'Return to Sanctuary', d: Math.hypot(state.pos.x - exteriorWorld.sanctuaryArch.x, state.pos.z - exteriorWorld.sanctuaryArch.z), max: 2.3 },
+  ].filter(item => item.d <= item.max);
+  dists.sort((a, b) => a.d - b.d);
+  return dists[0] || null;
+}
+
+function interactBlackwood() {
+  const tgt = getBlackwoodTarget();
+  if (!tgt) return;
+  state.extTarget = tgt.id;
+  if (tgt.id === 'tavern') openBlacksmithEncounter();
+  else if (tgt.id === 'campfire') restByCampfire();
+  else if (tgt.id === 'barrow') openBarrowMouthEncounter();
+  else if (tgt.id === 'arch') returnToSanctuary();
+}
+
+function restByCampfire() {
+  if (trial) {
+    trial.heroHp = trial.heroMaxHp;
+    trial.artUsed = false;
+  }
+  Audio.drinkChime();
+  showChapterCard('Short Rest', 'Embers of Blackwood', 'HP Restored · Class Art Refreshed', 2200);
+}
+
+function openBarrowMouthEncounter() {
+  if (state.talking) return;
+  state.talking = true;
+  state.extTarget = 'barrow';
+  document.body.classList.add('is-dialogue');
+  $('interact-cue').classList.remove('is-visible');
+  $('dm-drawer').classList.add('is-open');
+  document.querySelector('.portrait-medallion img').src = './img/dm-portrait.jpg';
+  document.querySelector('.speaker-name').textContent = 'The Lantern Barrow · Threshold';
+  Audio.chimeGreet();
+
+  const h = hero.getComputed();
+  typeSpeech('Green fire hisses from twin iron braziers beside mossy stone steps. From the darkness drifts a goblin chuckle—and the faint echo of Mira’s voice. Your Chapter I chronicle reaches the threshold.');
+
+  const finishClimax = (stat, okMsg, failMsg) => () => {
+    const d20 = Math.floor(Math.random() * 20) + 1;
+    const m = window.DQ_MOD(h.stats[stat]);
+    const total = d20 + m;
+    const ok = d20 === 20 || (d20 !== 1 && total >= 12);
+    showRollCrest(d20, m, `${stat} · Barrow Threshold`);
+    Audio.dieRoll(ok);
+    state.questStage = 'chapter1-complete';
+    state.questNote = ok ? okMsg : failMsg;
+    typeSpeech(`${state.questNote} (Chapter I Checkpoint Complete — ready for Room 2 inside The Lantern Barrow!)`);
+    showChapterCard('Chapter I Complete', h.name + ' · ' + h.cls.name, `AC ${h.ac} · +${h.atkMod} Hit · ${h.gold} Gold`, 3200);
+    renderChoices([
+      { id: 'pack',  label: 'Review Hero & Pack Chronicle', meta: 'I', action: () => openPause('hero') },
+      { id: 'quest', label: 'Open The Lantern Barrow Log', meta: 'Quest', action: () => openPause('quest') },
+      { id: 'sanct', label: 'Return to Sanctuary Hall', meta: 'Indoor', action: returnToSanctuary },
+      { id: 'leave', label: 'Wait by the green-lit ridge.', muted: true, action: closeConversation },
+    ]);
+  };
+
+  renderChoices([
+    { id: 'sneak', label: 'Creep past the braziers in silence.', meta: `DEX ${window.DQ_FMT_MOD(window.DQ_MOD(h.stats.DEX))} · DC 12`,
+      action: finishClimax('DEX', 'You slip unseen behind the mossy lintel—Surprise round secured against the goblin sentries!', 'Wet gravel shifts beneath your boot, alerting the sentries—steel drawn, you hold the high ground!') },
+    { id: 'sense', label: 'Listen for echoes from the deep chamber.', meta: `WIS ${window.DQ_FMT_MOD(window.DQ_MOD(h.stats.WIS))} · DC 12`,
+      action: finishClimax('WIS', 'You count two sentries by the fire and a tripwire ahead—perfect tactical read.', 'Thunder masks the voices below, though the green flame clearly marks the main descent.') },
+    { id: 'leave', label: 'Return to the ridge trail.', muted: true, action: closeConversation },
+  ]);
 }
 
 function openBlacksmithEncounter() {
@@ -630,7 +734,9 @@ function openBlacksmithEncounter() {
   $('dm-drawer').classList.add('is-open');
   Audio.chimeGreet();
 
-  if (state.questStage === 'ready-barrow') {
+  document.querySelector('.portrait-medallion img').src = './img/tavern-portrait.jpg';
+  document.querySelector('.speaker-name').textContent = 'The Blacksmith · The Weary Traveler';
+  if (state.questStage === 'ready-barrow' || state.questStage === 'chapter1-complete') {
     typeSpeech(`“${state.questNote || 'The green-torch trail runs north past the pines. May the lantern keep your blade true.'}”`);
     renderChoices([
       { id: 'sanct', label: 'Return to the Sanctuary Arch', meta: 'Indoor', action: returnToSanctuary },
@@ -1570,7 +1676,7 @@ function renderGrimoire() {
 
     pane.innerHTML = `
       <h3 class="g-heading">${h.name} · ${h.cls.name}</h3>
-      <p class="g-note">${h.trait.name} ${h.cls.epithet} &nbsp;·&nbsp; <strong>${h.hp} HP</strong> &nbsp;·&nbsp; <strong>AC ${h.ac}</strong> &nbsp;·&nbsp; <strong>+${h.atkMod} Hit</strong> &nbsp;·&nbsp; <strong>${h.gold} Gold</strong></p>
+      <p class="g-note">${h.trait.name} ${h.cls.epithet} &nbsp;·&nbsp; <strong>${h.hp} HP</strong> &nbsp;·&nbsp; <strong>AC ${h.ac}</strong> &nbsp;·&nbsp; <strong>+${h.atkMod} Hit${h.silverEdge ? ' (Silvered)' : ''}</strong> &nbsp;·&nbsp; <strong>${h.gold} Gold</strong></p>
       <div class="stat-strip">${statCells}</div>
       <div class="equip-grid">
         <div class="equip-slot"><div class="equip-k">Main Hand</div><div class="equip-v">${h.main.name}</div><div class="equip-s">${h.main.die} · ${h.main.kind}</div></div>
@@ -1667,7 +1773,8 @@ function renderGrimoire() {
       'sanctuary':      'Awaken & forge your hero before The Voice.',
       'trial-cleared':  'Iron Threshold Gate unlocked — step onto Blackwood Ridge!',
       'blackwood-hook': 'Approach The Weary Traveler doorway in the storm.',
-      'ready-barrow':   'Trail found! Green-torched Barrow Mouth awaits on the ridge.',
+      'ready-barrow':      'Trail found! Walk west around the tavern to The Lantern Barrow.',
+      'chapter1-complete': 'Chapter I Complete — standing before the Barrow Mouth threshold!',
     };
     pane.innerHTML = `
       <h3 class="g-heading">${q.questTitle}</h3>
@@ -1696,7 +1803,7 @@ $('awake-veil').addEventListener('click', (e) => {
 $('btn-wake-vr').addEventListener('click', toggleVRSession);
 $('btn-pause').addEventListener('click', () => { state.pauseOpen ? closePause() : openPause('pause'); });
 $('interact-cue').addEventListener('click', () => {
-  if (state.realm === 'blackwood') openBlacksmithEncounter();
+  if (state.realm === 'blackwood') interactBlackwood();
   else openConversation();
 });
 
@@ -1789,8 +1896,8 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Enter' && state.awake && !state.pauseOpen) {
-    if (state.realm === 'blackwood' && Math.hypot(state.pos.x, state.pos.z - exteriorWorld.tavernDoor.z) <= 7.2) {
-      openBlacksmithEncounter();
+    if (state.realm === 'blackwood' && getBlackwoodTarget()) {
+      interactBlackwood();
     } else if (state.realm !== 'blackwood' && Math.abs(state.pos.z - VOICE_POS.z) <= INTERACT_DIST + 1.2) {
       openConversation();
     }
@@ -1829,7 +1936,7 @@ function pollGamepad(nowMs) {
     if (!state.awake) wakeUp();
     else if (state.talking && !state.pauseOpen) { if (!finishTypingInstant()) choiceButtons()[state.choiceIdx]?.click(); }
     else if (!state.pauseOpen) {
-      if (state.realm === 'blackwood' && Math.hypot(state.pos.x, state.pos.z - exteriorWorld.tavernDoor.z) <= 7.2) openBlacksmithEncounter();
+      if (state.realm === 'blackwood' && getBlackwoodTarget()) interactBlackwood();
       else if (state.realm !== 'blackwood' && Math.abs(state.pos.z - VOICE_POS.z) <= INTERACT_DIST + 1.2) openConversation();
     }
   } else if (pressed(1)) {
@@ -1895,10 +2002,16 @@ function animate(nowMs) {
         state.pitch += (0.04 - state.pitch) * Math.min(1, dt * 5);
       } else if (state.talking) {
         if (state.realm === 'blackwood' && exteriorWorld) {
-          // Frame The Weary Traveler doorway & lantern glow cleanly above compact dialogue!
-          state.pos.lerp(new THREE.Vector3(0, 1.85, exteriorWorld.tavernDoor.z + 6.4), Math.min(1, dt * 3.8));
-          state.yaw += (0 - state.yaw) * Math.min(1, dt * 4);
-          state.pitch += (0.08 - state.pitch) * Math.min(1, dt * 4);
+          if (state.extTarget === 'barrow') {
+            state.pos.lerp(new THREE.Vector3(exteriorWorld.barrowPos.x, 1.82, exteriorWorld.barrowPos.z + 5.2), Math.min(1, dt * 3.8));
+            state.yaw += (0 - state.yaw) * Math.min(1, dt * 4);
+            state.pitch += (0.04 - state.pitch) * Math.min(1, dt * 4);
+          } else {
+            // Frame The Weary Traveler doorway & lantern glow cleanly above compact dialogue!
+            state.pos.lerp(new THREE.Vector3(0, 1.85, exteriorWorld.tavernDoor.z + 6.4), Math.min(1, dt * 3.8));
+            state.yaw += (0 - state.yaw) * Math.min(1, dt * 4);
+            state.pitch += (0.08 - state.pitch) * Math.min(1, dt * 4);
+          }
         } else {
           // Frame astrolabe, 3D weapon & altar cleanly inside upper ~60% above compact dialogue!
           state.pos.lerp(new THREE.Vector3(0, 1.72, TALK_STOP_Z + 0.15), Math.min(1, dt * 3.8));
@@ -1930,8 +2043,14 @@ function animate(nowMs) {
         const sin = Math.sin(state.yaw), cos = Math.cos(state.yaw);
         const vx = (-sin * forward + cos * strafe) * speed * dt;
         const vz = (-cos * forward - sin * strafe) * speed * dt;
-        state.pos.x = Math.max(state.realm === 'blackwood' ? -12 : -2.15, Math.min(state.realm === 'blackwood' ? 12 : 2.15, state.pos.x + vx));
-        state.pos.z = Math.max(state.realm === 'blackwood' ? (exteriorWorld ? exteriorWorld.tavernDoor.z + 2.4 : -2.8) : TALK_STOP_Z - 0.1, Math.min(state.realm === 'blackwood' ? 18.8 : 3.2, state.pos.z + vz));
+        if (state.realm === 'blackwood' && exteriorWorld) {
+          const clamped = exteriorWorld.clampWalk(state.pos.x + vx, state.pos.z + vz);
+          state.pos.x = clamped.x;
+          state.pos.z = clamped.z;
+        } else {
+          state.pos.x = Math.max(-2.15, Math.min(2.15, state.pos.x + vx));
+          state.pos.z = Math.max(TALK_STOP_Z - 0.1, Math.min(3.2, state.pos.z + vz));
+        }
 
         const moving = Math.hypot(vx, vz) / Math.max(dt, 0.001);
         if (moving > 0.35) {
@@ -1942,9 +2061,9 @@ function animate(nowMs) {
       }
 
       if (state.realm === 'blackwood') {
-        const distInn = Math.hypot(state.pos.x, state.pos.z - exteriorWorld.tavernDoor.z);
-        $('interact-cue').querySelector('.interact-label').textContent = 'The Weary Traveler';
-        $('interact-cue').classList.toggle('is-visible', !state.talking && distInn <= 7.2);
+        const tgt = getBlackwoodTarget();
+        if (tgt) $('interact-cue').querySelector('.interact-label').textContent = tgt.label;
+        $('interact-cue').classList.toggle('is-visible', !state.talking && !!tgt);
       } else {
         const dist = Math.abs(state.pos.z - VOICE_POS.z);
         Audio.setProximity(Math.max(0, Math.min(1, 1 - (dist - 4.5) / 22)));
@@ -1973,7 +2092,7 @@ function animate(nowMs) {
 
   if (sentinel) sentinel.update(dt, t);
   if (combatFX) combatFX.update(dt);
-  if (exteriorWorld) exteriorWorld.update(dt, t, () => Audio.thunder());
+  if (exteriorWorld) exteriorWorld.update(dt, t, () => Audio.thunder(), state.pos);
   if (state.gateOpening > 0 && leftDoor && rightDoor) {
     state.gateOpening = Math.max(0, state.gateOpening - dt);
     leftDoor.rotation.y += (1.3 - leftDoor.rotation.y) * Math.min(1, dt * 2.2);

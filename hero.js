@@ -238,9 +238,10 @@
       }
       const hp = cls.baseHp + Math.max(0, mod(stats.CON) - mod(cls.stats.CON));
       const ac = cls.baseAc + (off?.acBonus || 0) + (this.data.classId !== 'fighter' ? Math.max(0, mod(stats.DEX) - 1) : 0);
-      const atkMod = 2 + mod(stats[main.stat]) + (main.bonusHit || 0);
+      const silverEdge = (this.data.pack || []).some(p => p.id === 'silver-edge') ? 1 : 0;
+      const atkMod = 2 + mod(stats[main.stat]) + (main.bonusHit || 0) + silverEdge;
 
-      return { ...this.data, cls, trait, main, off, stats, hp, ac, atkMod };
+      return { ...this.data, cls, trait, main, off, stats, hp, ac, atkMod, silverEdge: !!silverEdge };
     }
   }
 

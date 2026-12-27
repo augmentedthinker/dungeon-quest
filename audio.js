@@ -8,6 +8,9 @@
       this.master = null;
       this.droneGain = null;
       this.hearthGain = null;
+      this.rainGain = null;
+      this.windGain = null;
+      this.realm = 'sanctuary';
       this.noiseBuf = null;
       this.unlocked = false;
       this.muted = this._loadMuted();
@@ -80,8 +83,31 @@
         fire.connect(fireF); fireF.connect(this.hearthGain);
         fire.start();
 
+        // Outdoor storm rain-patter & ridge wind beds (crossfaded via setRealm)
+        this.rainGain = this.ctx.createGain();
+        this.rainGain.gain.value = 0.0;
+        this.rainGain.connect(this.master);
+        const rain = this.ctx.createBufferSource();
+        rain.buffer = this.noiseBuf; rain.loop = true;
+        const rainHP = this.ctx.createBiquadFilter();
+        rainHP.type = 'highpass'; rainHP.frequency.value = 950;
+        const rainLP = this.ctx.createBiquadFilter();
+        rainLP.type = 'lowpass'; rainLP.frequency.value = 3400;
+        rain.connect(rainHP); rainHP.connect(rainLP); rainLP.connect(this.rainGain);
+        rain.start();
+
+        this.windGain = this.ctx.createGain();
+        this.windGain.gain.value = 0.0;
+        this.windGain.connect(this.master);
+        const wind = this.ctx.createBufferSource();
+        wind.buffer = this.noiseBuf; wind.loop = true;
+        const windBP = this.ctx.createBiquadFilter();
+        windBP.type = 'bandpass'; windBP.frequency.value = 320; windBP.Q.value = 2.0;
+        wind.connect(windBP); windBP.connect(this.windGain);
+        wind.start();
+
         this._dripTimer = setInterval(() => {
-          if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+          if (this.muted || !this.ctx || this.ctx.state !== 'running' || this.realm === 'blackwood') return;
           if (Math.random() < 0.28) this._drip();
         }, 2900);
 
@@ -89,9 +115,20 @@
       } catch {}
     }
 
+    setRealm(realm) {
+      this.realm = realm === 'blackwood' ? 'blackwood' : 'sanctuary';
+      if (!this.unlocked || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const out = this.realm === 'blackwood';
+      if (this.droneGain) this.droneGain.gain.setTargetAtTime(out ? 0.015 : 0.08, now, 0.45);
+      if (this.hearthGain && out) this.hearthGain.gain.setTargetAtTime(0.02, now, 0.45);
+      if (this.rainGain) this.rainGain.gain.setTargetAtTime(out ? 0.085 : 0.0, now, 0.5);
+      if (this.windGain) this.windGain.gain.setTargetAtTime(out ? 0.075 : 0.0, now, 0.5);
+    }
+
     setProximity(t) {
       // t = 0 (far dark entrance) .. 1 (standing at the DM's lantern table)
-      if (!this.unlocked || !this.hearthGain || !this.ctx) return;
+      if (!this.unlocked || !this.hearthGain || !this.ctx || this.realm === 'blackwood') return;
       const clamped = Math.max(0, Math.min(1, t));
       this.hearthGain.gain.setTargetAtTime(0.01 + clamped * 0.14, this.ctx.currentTime, 0.25);
     }
