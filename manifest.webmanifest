@@ -1,0 +1,12 @@
+{
+  "name": "Dungeon Quest",
+  "short_name": "Dungeon Quest",
+  "description": "Walkable 3D lantern corridor and rules-grounded Dungeon Master built for Xbox Edge, Meta Quest 2/3, PlayStation/Switch/Steam Deck controllers, mobile, and desktop.",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "background_color": "#05060a",
+  "theme_color": "#05060a",
+  "icons": [
+    { "src": "./favicon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

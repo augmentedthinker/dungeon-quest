@@ -1,0 +1,46 @@
+{
+  "title": "Dungeon Quest — Core Rules Tome",
+  "license": "Inspired by SRD 5.1 / 5.2 (Creative Commons CC-BY-4.0), adapted concisely for quick table play.",
+  "attribution": "Core 5e mechanics drawn from the open System Reference Document (SRD 5.1/5.2, CC-BY-4.0).",
+  "coreLoop": [
+    "1. The Dungeon Master describes the scene and what you perceive.",
+    "2. You declare what your hero attempts (move, speak, inspect, strike, cast).",
+    "3. When the outcome is uncertain, you roll a d20 + Ability Modifier (+ Proficiency Bonus if trained) against a Difficulty Class (DC) or Armor Class (AC).",
+    "4. The Dungeon Master narrates the consequence—remembering both triumphs and stumbles."
+  ],
+  "abilities": [
+    { "code": "STR", "name": "Strength",     "use": "Melee strikes, forcing doors, lifting kegs, grappling." },
+    { "code": "DEX", "name": "Dexterity",    "use": "Stealth, initiative, dodging traps, light blades, catching trays." },
+    { "code": "CON", "name": "Constitution", "use": "Hit points, enduring cold, shaking off poison or exhaustion." },
+    { "code": "INT", "name": "Intelligence", "use": "Riddles, arcane lore, reading ancient runes, chess gambits." },
+    { "code": "WIS", "name": "Wisdom",       "use": "Perception, noticing tracks, reading motives, insight." },
+    { "code": "CHA", "name": "Charisma",     "use": "Persuasion, deception, songs, rallying courage in dark rooms." }
+  ],
+  "modifierFormula": "floor((Ability Score - 10) / 2). Example: 10 = +0, 14 = +2, 16 = +3, 8 = -1.",
+  "advantage": {
+    "advantage": "Roll two d20s and keep the HIGHER result. Granted by clever setup, surprise, high ground, or an ally's help.",
+    "disadvantage": "Roll two d20s and keep the LOWER result. Imposed by darkness, slippery ice, poison, or reckless footing.",
+    "cancellation": "If you have both Advantage and Disadvantage at the same time, they cancel into one normal d20 roll."
+  },
+  "difficultyClasses": [
+    { "label": "Easy",        "dc": 10 },
+    { "label": "Medium",      "dc": 13 },
+    { "label": "Hard",        "dc": 15 },
+    { "label": "Heroic",      "dc": 18 }
+  ],
+  "combat": {
+    "initiative": "Everyone rolls d20 + DEX modifier to set turn order from highest to lowest.",
+    "turnEconomy": [
+      "Move: up to your speed (typically 30 ft / 6 tiles).",
+      "Action: Attack, Cast a Spell, Dash, Dodge (attacks against you have Disadvantage), Help, Hide, or Use Object.",
+      "Bonus Action: only when a class feature or spell grants one (such as Second Wind or Cunning Action).",
+      "Reaction: one per round outside your turn (such as an Opportunity Attack)."
+    ],
+    "attack": "Roll d20 + Attack Modifier vs target's AC. Equal or higher hits! A natural 20 is a Critical Hit (roll damage dice twice). A natural 1 always misses.",
+    "deathSaves": "At 0 HP you fall unconscious and roll a plain d20 each turn: 10+ is a success (3 stabilize you), 9 or less is a failure (3 kill you). A nat 20 revives you at 1 HP!"
+  },
+  "resting": {
+    "shortRest": "About an hour catching your breath—spend Hit Dice to recover HP and reset short-rest powers.",
+    "longRest": "A safe night's sleep (with stew and a dry bed)—restore full HP and spell slots."
+  }
+}

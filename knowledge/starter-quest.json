@@ -1,0 +1,57 @@
+{
+  "questTitle": "The Lantern Barrow",
+  "inspiration": "Original 5-room beginner starter quest following the classic introductory dungeon structure (echoing community staples like Matt Colville's Delian Tomb, using SRD 5e mechanics).",
+  "premise": "A storm rattles The Weary Traveler when the village blacksmith stumbles in bleeding from a shallow cut: raiders carrying jagged green torches stole his daughter, Mira, toward an ancient stone barrow on the Blackwood ridge.",
+  "startingLevel": 1,
+  "rooms": [
+    {
+      "number": 1,
+      "name": "The Weary Traveler (The Hook)",
+      "goal": "Meet the blacksmith, decide whether to step out into the rain, and optionally inspect the mud tracks leading north toward the ridge."
+    },
+    {
+      "number": 2,
+      "name": "The Barrow Mouth (Ambush & Choice)",
+      "goal": "Two goblin sentries huddle beside a smoky fire outside moss-choked stone steps. Sneak past (DEX Stealth DC 12), distract them (CHA), or seize Surprise!"
+    },
+    {
+      "number": 3,
+      "name": "The Offering Hall (Skirmish & Trap)",
+      "goal": "Old stone warriors stand guard along a flagged hall. A tripwire rattles rusted chimes unless spotted (WIS Perception DC 12). Inside wait three goblin scouts."
+    },
+    {
+      "number": 4,
+      "name": "The Brazier Sanctum (Boss & Rescue)",
+      "goal": "Beneath cracked arches, a towering bugbear warden and a goblin acolyte hold Mira before a cracked offering plinth. Win the fight—or buy time to cut the ropes."
+    },
+    {
+      "number": 5,
+      "name": "The Oath Vault (Riddle & Relic)",
+      "goal": "A quiet mural honors fallen lantern-bearers. Speaking the vow engraved on the wall slides open a secret chamber holding a silvered oath-blade and forgotten coin."
+    }
+  ],
+  "archetypes": [
+    {
+      "name": "Fighter",
+      "hp": 12,
+      "ac": 16,
+      "highlight": "Chain mail, broadsword, steady shield, and Second Wind (bonus-action heal). Best if you want to hold the narrow doorway."
+    },
+    {
+      "name": "Rogue",
+      "hp": 9,
+      "ac": 14,
+      "highlight": "Silent boots, twin daggers, Sneak Attack (+1d6 with Advantage or an ally nearby), and Cunning reflexes. Best for scouting the barrow mouth."
+    },
+    {
+      "name": "Wizard",
+      "hp": 7,
+      "ac": 12,
+      "highlight": "Glowing lantern-cantrips (Fire Bolt), Shield reaction, Magic Missile, and keen INT for the Oath Vault riddle. Fragile, but turns the tide."
+    }
+  ],
+  "foes": [
+    { "name": "Goblin Sentry", "hp": 7, "ac": 13, "note": "Quick, cowardly, deadly in packs with shortbows." },
+    { "name": "Bugbear Warden", "hp": 27, "ac": 14, "note": "Heavy hitter guarding the inner sanctum; hits hard from ambush." }
+  ]
+}

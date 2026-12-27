@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="description" content="Dungeon Quest — Walkable 3D lantern corridor in Three.js with a rules-grounded Dungeon Master NPC. Built for Xbox Edge, Meta Quest 2/3 WebXR, PlayStation/Switch/Steam Deck controllers, mobile, and desktop.">
+  <meta name="date" content="2026-12-27">
+  <title>Dungeon Quest</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <meta name="theme-color" content="#05060a">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="scene-canvas" aria-label="3D corridor leading to the Dungeon Master"></canvas>
+  <div class="vignette" aria-hidden="true"></div>
+
+  <!-- Opening Dream Awakening Veil -->
+  <div class="eyelid-veil" id="awake-veil">
+    <div class="awake-eyebrow">3D Tabletop Awakening · Console · WebXR · Browser</div>
+    <h1 class="awake-title">Dungeon Quest</h1>
+    <p class="awake-sub">You stir on cold stone in a hush of distant water and amber smoke. At the far end of the corridor, the Dungeon Master waits behind a single lantern and a hovering twenty-sided die.</p>
+    <div class="hud-group" style="justify-content:center;">
+      <button type="button" class="btn btn-primary" id="btn-wake" data-autofocus="true">
+        <span class="glyph glyph-a">A</span> Open Your Eyes
+      </button>
+      <button type="button" class="btn btn-vr" id="btn-wake-vr" hidden>
+        Enter VR (Quest)
+      </button>
+    </div>
+  </div>
+
+  <!-- Top Minimal HUD -->
+  <header class="hud-top">
+    <div class="hud-group">
+      <span class="pill is-local" id="dm-mode-pill" title="Click Menu to connect a free Google AI Studio key">
+        <span class="pill-dot"></span>
+        <span id="dm-mode-label">DM · Local Tome</span>
+      </span>
+      <span class="pill pill-hide-sm" id="pad-pill">
+        <span class="pill-dot"></span>
+        <span id="pad-label">Controller</span>
+      </span>
+    </div>
+    <div class="hud-group">
+      <button type="button" class="btn btn-sm btn-vr" id="btn-enter-vr" hidden title="Enter Meta Quest 2 WebXR VR">Enter VR</button>
+      <button type="button" class="btn btn-sm btn-ghost" id="btn-tome" title="Open Rules Tome (Y)">
+        <span class="glyph glyph-y">Y</span> Tome
+      </button>
+      <button type="button" class="btn btn-sm btn-ghost" id="btn-mute">Sound On</button>
+      <button type="button" class="btn btn-sm btn-ghost" id="btn-settings" title="AI Studio key & controls">Menu</button>
+    </div>
+  </header>
+
+  <!-- Floating proximity prompt -->
+  <button type="button" class="interact-cue" id="interact-cue">
+    <span class="glyph glyph-a">A</span> Speak with the Dungeon Master
+  </button>
+
+  <!-- Touch-only mobile walking pad (shown only on coarse-pointer phones/tablets) -->
+  <div class="touch-pad" id="touch-pad" aria-label="Touch movement controls">
+    <button type="button" class="touch-btn" id="touch-left" aria-label="Turn left">↺</button>
+    <button type="button" class="touch-btn touch-btn--fwd" id="touch-fwd" aria-label="Hold to walk forward">▲ Walk</button>
+    <button type="button" class="touch-btn" id="touch-right" aria-label="Turn right">↻</button>
+  </div>
+
+  <!-- Explore Footer -->
+  <footer class="explore-footer" id="explore-footer">
+    <div class="explore-hints">
+      <span><span class="glyph">LS / WASD</span> Walk</span>
+      <span><span class="glyph">RS / Drag</span> Look</span>
+      <span><span class="glyph glyph-x">X</span> Roll Table d20</span>
+      <span><span class="glyph glyph-y">Y</span> Rules Tome</span>
+    </div>
+    <button type="button" class="btn btn-sm" id="btn-walk-to-dm">Walk to DM →</button>
+  </footer>
+
+  <!-- Conversation Drawer (opens when speaking to the DM) -->
+  <section class="dm-drawer" id="dm-drawer" aria-label="Conversation with the Dungeon Master">
+    <div class="dm-head">
+      <div class="dm-name-wrap">
+        <h2 class="dm-name">The Dungeon Master</h2>
+        <span class="pill is-local" id="drawer-source-pill"><span class="pill-dot"></span><span id="drawer-source-label">Local Tome</span></span>
+      </div>
+      <div class="hud-group">
+        <button type="button" class="btn btn-sm btn-ghost" id="btn-roll-table">
+          <span class="glyph glyph-x">X</span> Roll d20
+        </button>
+        <button type="button" class="btn btn-sm btn-ghost" id="btn-step-back">
+          <span class="glyph glyph-b">B</span> Step Back
+        </button>
+      </div>
+    </div>
+
+    <p class="dm-speech" id="dm-speech">“Step closer to the lantern, traveler. Before the storm claims the ridge, tell me what you wish to know of the dice—or the Barrow waiting beyond this hall.”</p>
+
+    <div class="prompt-grid" id="prompt-grid"></div>
+
+    <form class="ask-row" id="ask-form">
+      <input type="text" class="ask-input" id="ask-input" placeholder="Or type any question about the rules or quest…" maxlength="240" autocomplete="off">
+      <button type="submit" class="btn btn-sm btn-primary">Ask</button>
+    </form>
+  </section>
+
+  <!-- Modal: Rules Tome (backed directly by knowledge/*.json) -->
+  <div class="modal-backdrop" id="modal-tome" role="dialog" aria-modal="true" aria-labelledby="tome-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 class="modal-title" id="tome-title">The Rules Tome</h3>
+        <button type="button" class="btn btn-sm btn-ghost" id="tome-close">
+          <span class="glyph glyph-b">B</span> Close
+        </button>
+      </div>
+      <div class="tab-row">
+        <button type="button" class="tab-btn is-active" data-tome-tab="core">Core Rules</button>
+        <button type="button" class="tab-btn" data-tome-tab="combat">Combat</button>
+        <button type="button" class="tab-btn" data-tome-tab="quest">The Lantern Barrow</button>
+        <button type="button" class="tab-btn" data-tome-tab="heroes">Heroes</button>
+      </div>
+      <div class="tome-block" id="tome-body"></div>
+    </div>
+  </div>
+
+  <!-- Modal: Google AI Studio Key & Xbox Controls -->
+  <div class="modal-backdrop" id="modal-settings" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 class="modal-title" id="settings-title">Live DM Engine &amp; Controls</h3>
+        <button type="button" class="btn btn-sm btn-ghost" id="settings-close">
+          <span class="glyph glyph-b">B</span> Close
+        </button>
+      </div>
+
+      <p class="field-note" style="margin-top:0;">
+        Out of the box, the Dungeon Master answers directly from <code>knowledge/rules-srd.json</code> and <code>knowledge/starter-quest.json</code>. To let him improvise live using a free-tier <strong>Google AI Studio</strong> key, paste it below (saved <em>only</em> in this browser’s <code>localStorage</code>—never committed to any file).
+      </p>
+
+      <label class="field-label" for="gemini-key-input">Google AI Studio API Key (Free Tier)</label>
+      <input type="password" class="field-input" id="gemini-key-input" placeholder="AIza…" autocomplete="off">
+
+      <label class="field-label" for="gemini-model-select">Lightweight Model</label>
+      <select class="field-select" id="gemini-model-select">
+        <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite (fastest free-tier default)</option>
+        <option value="gemini-2.5-flash">gemini-2.5-flash (richer storytelling)</option>
+        <option value="gemini-2.0-flash">gemini-2.0-flash (legacy fallback)</option>
+      </select>
+
+      <div class="hud-group" style="margin-top:14px;">
+        <button type="button" class="btn btn-primary" id="btn-save-key">Save Key</button>
+        <button type="button" class="btn" id="btn-test-key">Test Live DM</button>
+        <button type="button" class="btn btn-ghost" id="btn-clear-key">Clear Key</button>
+      </div>
+      <p class="field-note" id="key-status"></p>
+
+      <div class="controls-grid">
+        <div><span class="glyph">Left Stick / WASD</span> Walk corridor</div>
+        <div><span class="glyph">Right Stick / Drag</span> Look / Snap turn (VR)</div>
+        <div><span class="glyph glyph-a" data-glyph="a">A</span> Speak / Select prompt</div>
+        <div><span class="glyph glyph-b" data-glyph="b">B</span> Step back / Close</div>
+        <div><span class="glyph glyph-x" data-glyph="x">X</span> Roll floating 3D d20</div>
+        <div><span class="glyph glyph-y" data-glyph="y">Y</span> Open Rules Tome</div>
+        <div><span class="glyph">Trigger (VR)</span> Point &amp; ask DM</div>
+        <div><span class="glyph">Menu / Options</span> Live DM Settings</div>
+      </div>
+      <p class="field-note" id="console-support-note" style="margin-top:8px;">Auto-detects Xbox (One/Series), PlayStation (DualShock/DualSense), Nintendo Switch Pro, Steam Deck, and Meta Quest 2/3/Pro WebXR controllers.</p>
+      <p class="field-note" id="vr-support-note" style="margin-top:6px;"></p>
+    </div>
+  </div>
+
+  <script src="audio.js"></script>
+  <script src="dm-brain.js"></script>
+  <script type="module" src="scene.js"></script>
+</body>
+</html>
