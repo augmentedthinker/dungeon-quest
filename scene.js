@@ -11,9 +11,10 @@ import {
   makeGodRayTexture,
   makeObsidianTexture,
 } from './world-fx.js';
-import { buildWeaponModel } from './weapons.js';
+import { buildWeaponModel, buildShieldModel } from './weapons.js';
 import { BarrowSentinel } from './foe.js';
 import { CombatFX, TrialEngine } from './combat.js';
+import { BlackwoodExterior } from './world-exterior.js';
 
 // ---------- State & Constants ----------
 const Audio = window.CorridorAudio;
@@ -23,6 +24,10 @@ const hero = new window.HeroState();
 const state = {
   awake: false,
   talking: false,
+  realm: 'sanctuary',   // 'sanctuary' | 'blackwood'
+  questStage: 'sanctuary', // 'sanctuary' | 'trial-cleared' | 'blackwood-hook' | 'ready-barrow'
+  questNote: '',
+  gateOpening: 0,
   dialogueView: 'root', // 'root' | 'lore' | 'ritual-class' | 'ritual-weapon' | 'ritual-trait' | 'ritual-name'
   autoWalking: false,
   dollyTimer: 0,
@@ -56,8 +61,9 @@ let renderer, scene, camera, playerRig;
 let torchLights = [], flameSprites = [], banners = [];
 let astrolabeGroup, coreMesh, coreHalo, ringA, ringB, ringC, outerCrown;
 let weaponShowcase = null, summonRing = null, currentWeaponKey = '';
-let viewModelGroup = null, viewModelKey = '', vmLunge = 0, vmGuard = 0;
-let sentinel = null, combatFX = null, trial = null, gateDoor = null, gateUnlocked = false;
+let sanctuaryGroup = null, exteriorWorld = null, altarGroup = null;
+let viewModelGroup = null, shieldViewGroup = null, viewModelKey = '', vmLunge = 0, vmGuard = 0;
+let sentinel = null, combatFX = null, trial = null, gateDoor = null, leftDoor = null, rightDoor = null, gateUnlocked = false;
 let combatBusy = false, hitStop = 0, camShake = 0, combatIdx = 0;
 let heroD20, diceOrbit = [];
 let lanternLight, dustPoints, sparkPoints, sanctuaryGlow, godRay;
@@ -143,8 +149,12 @@ function initScene() {
 
   setupVRControllers();
 
+  sanctuaryGroup = new THREE.Group();
+  scene.add(sanctuaryGroup);
+  const sAdd = (obj) => sanctuaryGroup.add(obj);
+
   const hemi = new THREE.HemisphereLight(0x708ec4, 0x2a1f16, 1.0);
-  scene.add(hemi);
+  sAdd(hemi);
 
   // Multi-map PBR stone textures (color + bump + roughness)
   const floorMaps = makeMasonryMaps({ cols: 4, rows: 6, repX: 2, repY: 11, dampFloor: true });
@@ -169,26 +179,26 @@ function initScene() {
 
   // Floor, ceiling, walls
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 34), floorMat);
-  floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0, -12.5); scene.add(floor);
+  floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0, -12.5); sAdd(floor);
 
   const ceil = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 34), trimMat);
-  ceil.rotation.x = Math.PI / 2; ceil.position.set(0, 5.2, -12.5); scene.add(ceil);
+  ceil.rotation.x = Math.PI / 2; ceil.position.set(0, 5.2, -12.5); sAdd(ceil);
 
   const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(34, 5.4), wallMat);
-  leftWall.rotation.y = Math.PI / 2; leftWall.position.set(-3.25, 2.7, -12.5); scene.add(leftWall);
+  leftWall.rotation.y = Math.PI / 2; leftWall.position.set(-3.25, 2.7, -12.5); sAdd(leftWall);
 
   const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(34, 5.4), wallMat);
-  rightWall.rotation.y = -Math.PI / 2; rightWall.position.set(3.25, 2.7, -12.5); scene.add(rightWall);
+  rightWall.rotation.y = -Math.PI / 2; rightWall.position.set(3.25, 2.7, -12.5); sAdd(rightWall);
 
   const backWall = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 5.6), wallMat);
-  backWall.position.set(0, 2.8, 4.4); backWall.rotation.y = Math.PI; scene.add(backWall);
+  backWall.position.set(0, 2.8, 4.4); backWall.rotation.y = Math.PI; sAdd(backWall);
 
   const apseMat = new THREE.MeshStandardMaterial({
     map: wallMaps.map, bumpMap: wallMaps.bumpMap, bumpScale: 0.06,
     color: 0x454e64, roughness: 0.82, metalness: 0.14, side: THREE.DoubleSide
   });
   const farWall = new THREE.Mesh(new THREE.CylinderGeometry(4.65, 4.65, 5.8, 24, 1, true, Math.PI * 0.5, Math.PI), apseMat);
-  farWall.position.set(0, 2.9, -24.2); scene.add(farWall);
+  farWall.position.set(0, 2.9, -24.2); sAdd(farWall);
 
   // Woven crimson & gold brocade tapestry runner
   const runnerTex = makeRunnerTexture();
@@ -196,7 +206,7 @@ function initScene() {
     new THREE.PlaneGeometry(1.56, 25),
     new THREE.MeshStandardMaterial({ map: runnerTex, roughness: 0.9, metalness: 0.06 })
   );
-  runner.rotation.x = -Math.PI / 2; runner.position.set(0, 0.012, -9.5); scene.add(runner);
+  runner.rotation.x = -Math.PI / 2; runner.position.set(0, 0.012, -9.5); sAdd(runner);
 
   // Vaulted arches, stepped plinths, double-tiered capitals, swaying banners & layered flames
   const archGeo = new THREE.TorusGeometry(3.15, 0.28, 10, 26, Math.PI);
@@ -209,25 +219,25 @@ function initScene() {
       const px = side * 2.95;
       // Contact shadow under plinth
       const sh = new THREE.Mesh(shadowGeo, shadowMat);
-      sh.rotation.x = -Math.PI / 2; sh.position.set(px - side * 0.12, 0.014, z); scene.add(sh);
+      sh.rotation.x = -Math.PI / 2; sh.position.set(px - side * 0.12, 0.014, z); sanctuaryGroup.add(sh);
 
       // Stepped plinth base
       const pBase = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.24, 0.86), trimMat);
-      pBase.position.set(px, 0.12, z); scene.add(pBase);
+      pBase.position.set(px, 0.12, z); sanctuaryGroup.add(pBase);
       const pStep = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.2, 0.7), trimMat);
-      pStep.position.set(px, 0.34, z); scene.add(pStep);
+      pStep.position.set(px, 0.34, z); sanctuaryGroup.add(pStep);
 
       // Shaft + brass collar
       const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.54, 3.16, 0.54), trimMat);
-      shaft.position.set(px, 2.02, z); scene.add(shaft);
+      shaft.position.set(px, 2.02, z); sanctuaryGroup.add(shaft);
       const collar = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.08, 0.6), brassMat);
-      collar.position.set(px, 3.52, z); scene.add(collar);
+      collar.position.set(px, 3.52, z); sanctuaryGroup.add(collar);
 
       // Double-tiered capital
       const cap1 = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.16, 0.74), trimMat);
-      cap1.position.set(px, 3.64, z); scene.add(cap1);
+      cap1.position.set(px, 3.64, z); sanctuaryGroup.add(cap1);
       const cap2 = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.16, 0.9), trimMat);
-      cap2.position.set(px, 3.8, z); scene.add(cap2);
+      cap2.position.set(px, 3.8, z); sanctuaryGroup.add(cap2);
 
       // Swaying woven banner on alternating bays
       if (idx === 1 || idx === 3 || idx === 5) {
@@ -242,7 +252,7 @@ function initScene() {
         banner.position.y = -0.94;
         banner.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
         bPivot.add(banner);
-        scene.add(bPivot);
+        sanctuaryGroup.add(bPivot);
         banners.push({ pivot: bPivot, side, phase: Math.random() * 10 });
       }
 
@@ -251,16 +261,16 @@ function initScene() {
       }
     }
     const arch = new THREE.Mesh(archGeo, trimMat);
-    arch.position.set(0, 3.45, z); arch.scale.set(0.95, 0.55, 1); scene.add(arch);
+    arch.position.set(0, 3.45, z); arch.scale.set(0.95, 0.55, 1); sanctuaryGroup.add(arch);
   });
 
   // Raised Circular Sanctuary Dais + Stepped Rim
   const daisBase = new THREE.Mesh(new THREE.CylinderGeometry(3.55, 3.72, 0.14, 40), trimMat);
-  daisBase.position.set(0, 0.07, -23.0); scene.add(daisBase);
+  daisBase.position.set(0, 0.07, -23.0); sanctuaryGroup.add(daisBase);
   const daisTop = new THREE.Mesh(new THREE.CylinderGeometry(3.15, 3.28, 0.16, 40), new THREE.MeshStandardMaterial({ map: floorMaps.map, roughness: 0.44, metalness: 0.25 }));
-  daisTop.position.set(0, 0.22, -23.0); scene.add(daisTop);
+  daisTop.position.set(0, 0.22, -23.0); sanctuaryGroup.add(daisTop);
   const daisRing = new THREE.Mesh(new THREE.RingGeometry(2.74, 2.86, 56), new THREE.MeshBasicMaterial({ color: 0xe6ba6c, side: THREE.DoubleSide, transparent: true, opacity: 0.62 }));
-  daisRing.rotation.x = -Math.PI / 2; daisRing.position.set(0, 0.31, -23.0); scene.add(daisRing);
+  daisRing.rotation.x = -Math.PI / 2; daisRing.position.set(0, 0.31, -23.0); sanctuaryGroup.add(daisRing);
 
   // Volumetric God-Ray light shaft descending onto the sanctuary dais!
   godRay = new THREE.Mesh(
@@ -271,60 +281,63 @@ function initScene() {
     })
   );
   godRay.position.set(0, 3.1, -22.8);
-  scene.add(godRay);
+  sanctuaryGroup.add(godRay);
 
-  // Carved obsidian altar with veined-obsidian texture (roughness ~0.62 stops glare!)
+  // Carved obsidian altar wrapped in altarGroup so it hides cleanly during combat!
+  altarGroup = new THREE.Group();
+  const aAdd = (obj) => altarGroup.add(obj);
   const altarShadow = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.0), shadowMat);
-  altarShadow.rotation.x = -Math.PI / 2; altarShadow.position.set(0, 0.305, TABLE_Z); scene.add(altarShadow);
+  altarShadow.rotation.x = -Math.PI / 2; altarShadow.position.set(0, 0.305, TABLE_Z); aAdd(altarShadow);
 
   const obsidianTex = makeObsidianTexture();
   const tableTop = new THREE.Mesh(
     new THREE.BoxGeometry(2.68, 0.14, 1.18),
     new THREE.MeshStandardMaterial({ map: obsidianTex, roughness: 0.62, metalness: 0.24 })
   );
-  tableTop.position.set(0, 1.06, TABLE_Z); scene.add(tableTop);
+  tableTop.position.set(0, 1.06, TABLE_Z); aAdd(tableTop);
   const tableApron = new THREE.Mesh(new THREE.BoxGeometry(2.48, 0.1, 1.0), trimMat);
-  tableApron.position.set(0, 0.96, TABLE_Z); scene.add(tableApron);
+  tableApron.position.set(0, 0.96, TABLE_Z); aAdd(tableApron);
   const tableTrim = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.032, 1.22), brassMat);
-  tableTrim.position.set(0, 1.125, TABLE_Z); scene.add(tableTrim);
+  tableTrim.position.set(0, 1.125, TABLE_Z); aAdd(tableTrim);
 
   for (const lx of [-0.98, 0.98]) {
     const leg = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.86, 0.78), trimMat);
-    leg.position.set(lx, 0.62, TABLE_Z); scene.add(leg);
+    leg.position.set(lx, 0.62, TABLE_Z); aAdd(leg);
     const foot = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.9), trimMat);
-    foot.position.set(lx, 0.25, TABLE_Z); scene.add(foot);
+    foot.position.set(lx, 0.25, TABLE_Z); aAdd(foot);
   }
 
   // Brass Lantern on table left (with soft contact shadow & flame sprite)
   const lSh = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.55), shadowMat);
-  lSh.rotation.x = -Math.PI / 2; lSh.position.set(-0.92, 1.15, TABLE_Z + 0.1); scene.add(lSh);
+  lSh.rotation.x = -Math.PI / 2; lSh.position.set(-0.92, 1.15, TABLE_Z + 0.1); aAdd(lSh);
   const lBase = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.08, 12), brassMat);
-  lBase.position.set(-0.92, 1.18, TABLE_Z + 0.1); scene.add(lBase);
+  lBase.position.set(-0.92, 1.18, TABLE_Z + 0.1); aAdd(lBase);
   const lFlame = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-  lFlame.position.set(-0.92, 1.33, TABLE_Z + 0.1); lFlame.scale.set(0.24, 0.28, 1); scene.add(lFlame);
+  lFlame.position.set(-0.92, 1.33, TABLE_Z + 0.1); lFlame.scale.set(0.24, 0.28, 1); aAdd(lFlame);
   flameSprites.push({ sprite: lFlame, baseH: 0.28, phase: 2.1 });
   const lCap = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.12, 10), ironMat);
-  lCap.position.set(-0.92, 1.5, TABLE_Z + 0.1); scene.add(lCap);
+  lCap.position.set(-0.92, 1.5, TABLE_Z + 0.1); aAdd(lCap);
   const lHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffc668, transparent: true, opacity: 0.62, blending: THREE.AdditiveBlending, depthWrite: false }));
-  lHalo.position.set(-0.92, 1.34, TABLE_Z + 0.1); lHalo.scale.set(1.2, 1.2, 1); scene.add(lHalo);
+  lHalo.position.set(-0.92, 1.34, TABLE_Z + 0.1); lHalo.scale.set(1.2, 1.2, 1); aAdd(lHalo);
 
   // Open illuminated Rules Tome on table right
   const tSh = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 0.64), shadowMat);
-  tSh.rotation.x = -Math.PI / 2; tSh.position.set(0.82, 1.15, TABLE_Z + 0.06); scene.add(tSh);
+  tSh.rotation.x = -Math.PI / 2; tSh.position.set(0.82, 1.15, TABLE_Z + 0.06); aAdd(tSh);
   const cover = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.05, 0.46), new THREE.MeshStandardMaterial({ color: 0x452218, roughness: 0.72 }));
-  cover.position.set(0.82, 1.16, TABLE_Z + 0.06); cover.rotation.y = -0.24; scene.add(cover);
+  cover.position.set(0.82, 1.16, TABLE_Z + 0.06); cover.rotation.y = -0.24; aAdd(cover);
   const pages = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.04, 0.39), new THREE.MeshStandardMaterial({ color: 0xf4e6c8, emissive: 0x523414, emissiveIntensity: 0.42 }));
-  pages.position.set(0.82, 1.19, TABLE_Z + 0.06); pages.rotation.y = -0.24; scene.add(pages);
+  pages.position.set(0.82, 1.19, TABLE_Z + 0.06); pages.rotation.y = -0.24; aAdd(pages);
+  sAdd(altarGroup);
 
   // Sanctuary lighting
   lanternLight = new THREE.PointLight(0xffb858, 22, 18, 1.3);
-  lanternLight.position.set(-0.55, 2.05, TABLE_Z + 0.65); scene.add(lanternLight);
+  lanternLight.position.set(-0.55, 2.05, TABLE_Z + 0.65); sanctuaryGroup.add(lanternLight);
 
   sanctuaryGlow = new THREE.PointLight(0xffcf7d, 19, 18, 1.3);
-  sanctuaryGlow.position.set(0, 3.1, -22.5); scene.add(sanctuaryGlow);
+  sanctuaryGlow.position.set(0, 3.1, -22.5); sanctuaryGroup.add(sanctuaryGlow);
 
   const rimLight = new THREE.PointLight(0x74a8eb, 16, 15, 1.25);
-  rimLight.position.set(0, 3.2, -25.8); scene.add(rimLight);
+  rimLight.position.set(0, 3.2, -25.8); sanctuaryGroup.add(rimLight);
 
   // Abstract Mythic Entity: The Voice of the Lantern
   buildVoiceAstrolabe(brassMat);
@@ -350,19 +363,31 @@ function initScene() {
   combatFX = new CombatFX(scene);
   trial = new TrialEngine(hero);
 
-  // First-person combat weapon viewmodel attached to camera
+  // Split Skyrim-style First-Person Combat Stance: Weapon (Right) + Shield (Left)!
   viewModelGroup = new THREE.Group();
-  viewModelGroup.position.set(0.44, -0.34, -0.82);
-  viewModelGroup.rotation.set(0.18, -0.32, -0.1);
+  viewModelGroup.position.set(0.46, -0.34, -0.82);
+  viewModelGroup.rotation.set(0.18, -0.28, -0.1);
   viewModelGroup.visible = false;
   camera.add(viewModelGroup);
 
-  // Heavy Iron Threshold Gate embedded in the far apse (awakens after defeating Sentinel!)
+  shieldViewGroup = new THREE.Group();
+  shieldViewGroup.position.set(-0.48, -0.34, -0.78);
+  shieldViewGroup.rotation.set(0.08, 0.42, 0.06);
+  shieldViewGroup.visible = false;
+  camera.add(shieldViewGroup);
+
+  // Heavy Twin-Door Iron Threshold Gate embedded in the far apse (physically swings open!)
   gateDoor = new THREE.Group();
   gateDoor.position.set(0, 0.22, -25.4);
-  const gFrame = new THREE.Mesh(new THREE.BoxGeometry(2.7, 3.6, 0.24), ironMat);
-  gFrame.position.y = 1.8;
-  gateDoor.add(gFrame);
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0x202430, roughness: 0.52, metalness: 0.82 });
+  leftDoor = new THREE.Group(); leftDoor.position.set(-1.35, 0, 0);
+  const ldMesh = new THREE.Mesh(new THREE.BoxGeometry(1.32, 3.6, 0.22), doorMat);
+  ldMesh.position.set(0.66, 1.8, 0); leftDoor.add(ldMesh);
+  rightDoor = new THREE.Group(); rightDoor.position.set(1.35, 0, 0);
+  const rdMesh = new THREE.Mesh(new THREE.BoxGeometry(1.32, 3.6, 0.22), doorMat);
+  rdMesh.position.set(-0.66, 1.8, 0); rightDoor.add(rdMesh);
+  gateDoor.add(leftDoor, rightDoor);
+
   const gSeal = new THREE.Mesh(
     new THREE.TorusGeometry(0.66, 0.045, 10, 32),
     new THREE.MeshStandardMaterial({ color: 0xf0be67, emissive: 0x3b8be8, emissiveIntensity: 0.0, roughness: 0.3, metalness: 0.8 })
@@ -371,7 +396,11 @@ function initScene() {
   gSeal.position.set(0, 1.8, 0.16);
   gateDoor.add(gSeal);
   gateDoor.visible = false;
-  scene.add(gateDoor);
+  sAdd(gateDoor);
+
+  // Act III Exterior World: Storm-Lashed Blackwood Ridge & The Weary Traveler
+  exteriorWorld = new BlackwoodExterior();
+  scene.add(exteriorWorld.group);
 
   // Orbiting polyhedral dice above altar
   heroD20 = new THREE.Mesh(
@@ -396,7 +425,7 @@ function initScene() {
   sparkPoints = buildParticles(90, 0.08, 0xffaa42, 0.85, 3.2);
 
   const startLight = new THREE.PointLight(0x4f70a2, 5.5, 11, 1.8);
-  startLight.position.set(0, 2.8, 3.0); scene.add(startLight);
+  startLight.position.set(0, 2.8, 3.0); sanctuaryGroup.add(startLight);
 
   vrPanel = new VRDialoguePanel(window.DM_PROMPTS);
   vrPanel.group.position.set(0, 1.95, TABLE_Z + 0.95);
@@ -427,21 +456,21 @@ function buildParticles(count, size, color, opacity, spreadX) {
 
 function addSconce(x, y, z, side, ironMat, flameTex, glowTex, withLight) {
   const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 0.05), ironMat);
-  bracket.position.set(x + side * 0.16, y - 0.16, z); scene.add(bracket);
+  bracket.position.set(x + side * 0.16, y - 0.16, z); sanctuaryGroup.add(bracket);
   const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.055, 0.16, 10), ironMat);
-  cup.position.set(x, y - 0.08, z); scene.add(cup);
+  cup.position.set(x, y - 0.08, z); sanctuaryGroup.add(cup);
 
   // Multi-layered billboard flame sprite (no primitive cone!)
   const f1 = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-  f1.position.set(x, y + 0.14, z); f1.scale.set(0.28, 0.36, 1); scene.add(f1);
+  f1.position.set(x, y + 0.14, z); f1.scale.set(0.28, 0.36, 1); sanctuaryGroup.add(f1);
   flameSprites.push({ sprite: f1, baseH: 0.36, phase: Math.random() * 10 });
 
   const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffad48, transparent: true, opacity: 0.56, blending: THREE.AdditiveBlending, depthWrite: false }));
-  halo.position.set(x, y + 0.14, z); halo.scale.set(1.05, 1.05, 1); scene.add(halo);
+  halo.position.set(x, y + 0.14, z); halo.scale.set(1.05, 1.05, 1); sanctuaryGroup.add(halo);
 
   if (withLight) {
     const pt = new THREE.PointLight(0xffa445, 11, 12, 1.42);
-    pt.position.set(x - side * 0.34, y + 0.2, z); scene.add(pt);
+    pt.position.set(x - side * 0.34, y + 0.2, z); sanctuaryGroup.add(pt);
     torchLights.push({ light: pt, base: 11, phase: Math.random() * 10 });
   }
 }
@@ -507,16 +536,152 @@ function hideWeaponShowcase() {
 }
 
 function syncViewModel() {
-  if (!viewModelGroup) return;
+  if (!viewModelGroup || !shieldViewGroup) return;
   const h = hero.getComputed();
   const key = `${h.weaponId}:${h.offHandId ? 1 : 0}`;
   if (viewModelKey !== key) {
     viewModelKey = key;
     while (viewModelGroup.children.length) viewModelGroup.remove(viewModelGroup.children[0]);
-    const wm = buildWeaponModel(h.weaponId, !!h.offHandId);
+    while (shieldViewGroup.children.length) shieldViewGroup.remove(shieldViewGroup.children[0]);
+    // Weapon always goes solo in right hand; Heater Shield gets dedicated left hand!
+    const wm = buildWeaponModel(h.weaponId, false);
     wm.scale.setScalar(0.56);
     viewModelGroup.add(wm);
+    if (h.offHandId === 'shield') {
+      const sh = buildShieldModel();
+      sh.scale.setScalar(0.76);
+      shieldViewGroup.add(sh);
+    }
   }
+  shieldViewGroup.visible = !!(trial?.active && h.offHandId === 'shield');
+}
+
+function showChapterCard(eyebrow, title, sub, durationMs = 2800) {
+  $('cc-eyebrow').textContent = eyebrow;
+  $('cc-title').textContent = title;
+  $('cc-sub').textContent = sub;
+  const c = $('chapter-card');
+  c.classList.add('is-open');
+  setTimeout(() => c.classList.remove('is-open'), durationMs);
+}
+
+function openGateAndEnterBlackwood() {
+  closeConversation();
+  Audio.gateRumble();
+  if (gateDoor) {
+    gateDoor.visible = true;
+    const seal = gateDoor.getObjectByName('seal');
+    if (seal) seal.material.emissiveIntensity = 2.4;
+  }
+  state.gateOpening = 1.35;
+  showChapterCard('Chapter I', 'The Road to Blackwood', 'The Lantern Barrow Awaits', 3200);
+  setTimeout(() => enterBlackwood(), 1250);
+}
+
+function enterBlackwood() {
+  state.realm = 'blackwood';
+  state.gateOpening = 0;
+  closePause();
+  closeConversation();
+  if (trial?.active) exitTrial(false, true);
+  if (sanctuaryGroup) sanctuaryGroup.visible = false;
+  if (astrolabeGroup) astrolabeGroup.visible = false;
+  if (heroD20) heroD20.visible = false;
+  diceOrbit.forEach(d => { d.mesh.visible = false; });
+  if (dustPoints) dustPoints.visible = false;
+  if (sparkPoints) sparkPoints.visible = false;
+  hideWeaponShowcase();
+  if (exteriorWorld) exteriorWorld.group.visible = true;
+  scene.fog.color.setHex(0x0b1224);
+  scene.fog.density = 0.026;
+  state.pos.copy(exteriorWorld.spawnPos);
+  state.yaw = 0;
+  state.pitch = 0.04;
+  Audio.thunder();
+  document.querySelector('.portrait-medallion img').src = './img/tavern-portrait.jpg';
+  document.querySelector('.speaker-name').textContent = 'The Blacksmith · The Weary Traveler';
+}
+
+function returnToSanctuary() {
+  state.realm = 'sanctuary';
+  closeConversation();
+  if (exteriorWorld) exteriorWorld.group.visible = false;
+  if (sanctuaryGroup) sanctuaryGroup.visible = true;
+  if (astrolabeGroup) astrolabeGroup.visible = true;
+  if (heroD20) heroD20.visible = true;
+  diceOrbit.forEach(d => { d.mesh.visible = true; });
+  if (dustPoints) dustPoints.visible = true;
+  if (sparkPoints) sparkPoints.visible = true;
+  scene.fog.color.setHex(0x060812);
+  scene.fog.density = 0.048;
+  state.pos.set(0, 1.65, -14.5);
+  state.yaw = 0;
+  state.pitch = 0.02;
+  document.querySelector('.portrait-medallion img').src = './img/dm-portrait.jpg';
+  document.querySelector('.speaker-name').textContent = 'The Voice of the Lantern';
+  showChapterCard('Sanctuary', 'The Lantern Hall', 'Return Anytime', 2000);
+}
+
+function openBlacksmithEncounter() {
+  if (state.talking) return;
+  state.talking = true;
+  document.body.classList.add('is-dialogue');
+  $('interact-cue').classList.remove('is-visible');
+  $('dm-drawer').classList.add('is-open');
+  Audio.chimeGreet();
+
+  if (state.questStage === 'ready-barrow') {
+    typeSpeech(`“${state.questNote || 'The green-torch trail runs north past the pines. May the lantern keep your blade true.'}”`);
+    renderChoices([
+      { id: 'sanct', label: 'Return to the Sanctuary Arch', meta: 'Indoor', action: returnToSanctuary },
+      { id: 'pack',  label: 'Inspect Hero & Pack', meta: 'I', action: () => openPause('hero') },
+      { id: 'leave', label: 'Step back into the rain.', muted: true, action: closeConversation },
+    ]);
+    return;
+  }
+
+  typeSpeech('A rain-soaked blacksmith stumbles down the tavern steps: “Raiders carrying jagged green torches took my daughter Mira toward the Blackwood Barrow! Will you help?”');
+  const h = hero.getComputed();
+  const makeCheck = (stat, label, okMsg, failMsg) => () => {
+    const d20 = Math.floor(Math.random() * 20) + 1;
+    const m = window.DQ_MOD(h.stats[stat]);
+    const total = d20 + m;
+    const ok = d20 === 20 || (d20 !== 1 && total >= 12);
+    showRollCrest(d20, m, `${stat} Check · ${ok ? 'Success' : 'Remembered'}`);
+    Audio.dieRoll(ok);
+    state.questStage = 'ready-barrow';
+    if (ok) {
+      if (!hero.data.pack.find(p => p.id === 'silver-edge')) {
+        hero.data.pack.push({ id: 'silver-edge', name: 'Blacksmith’s Silvered Edge', qty: 1, desc: 'Whetstone blessing granting +1 Hit on your primary blade.' });
+        hero.save();
+      }
+      state.questNote = okMsg;
+      typeSpeech(okMsg + ' (+Silvered Edge added to Pack!)');
+    } else {
+      if (!hero.data.pack.find(p => p.id === 'green-shard')) {
+        hero.data.pack.push({ id: 'green-shard', name: 'Goblin Green-Torch Shard', qty: 1, desc: 'A smoky splinter dropped in the mud—proof of the Barrow raiders.' });
+        hero.save();
+      }
+      state.questNote = failMsg;
+      typeSpeech(failMsg + ' (Kept Green-Torch Shard in Pack.)');
+    }
+    renderChoices([
+      { id: 'pack',  label: 'Inspect Discovery in Hero & Pack', meta: 'I', action: () => openPause('hero') },
+      { id: 'quest', label: 'Review The Lantern Barrow Log', meta: 'Quest', action: () => openPause('quest') },
+      { id: 'sanct', label: 'Return to Sanctuary Arch', action: returnToSanctuary },
+      { id: 'leave', label: 'Step back into the rain.', muted: true, action: closeConversation },
+    ]);
+  };
+
+  renderChoices([
+    { id: 'track', label: 'Inspect the mud tracks by the lantern.', meta: `WIS ${window.DQ_FMT_MOD(window.DQ_MOD(h.stats.WIS))} · DC 12`,
+      action: makeCheck('WIS', 'Track', 'Your eyes catch small three-toed prints curving north toward the green glow. The blacksmith presses a Silvered Edge into your palm.', 'Rain blurs the prints—yet a smoky green torch shard glints beside the steps. The trail climbs north.') },
+    { id: 'rally', label: 'Rally the tavern doorway to stand watch.', meta: `CHA ${window.DQ_FMT_MOD(window.DQ_MOD(h.stats.CHA))} · DC 12`,
+      action: makeCheck('CHA', 'Rally', 'Two farmers raise iron forks behind the door! Grateful, the blacksmith hones your steel with a Silvered Edge.', 'The crowd hesitates in the thunder, yet a boy hands you a dropped green-torch shard pointing toward the ridge.') },
+    { id: 'vow',   label: 'Draw steel & swear Mira will return.', meta: `STR ${window.DQ_FMT_MOD(window.DQ_MOD(h.stats.STR))} · DC 12`,
+      action: makeCheck('STR', 'Vow', 'Your blade gleams amber in the storm! The blacksmith weeps and gifts a Silvered Edge for the road ahead.', 'Thunder swallows your vow—you scoop a cracked green-torch shard from the cobbles and turn toward the ridge.') },
+    { id: 'leave', label: 'Step back into the storm.', muted: true, action: closeConversation },
+  ]);
 }
 
 function spawnCallout(text, cls = '') {
@@ -546,6 +711,7 @@ function startTrial() {
   closeConversation();
   hideWeaponShowcase();
   if (astrolabeGroup) astrolabeGroup.visible = false;
+  if (altarGroup) altarGroup.visible = false;
   if (heroD20) heroD20.visible = false;
   diceOrbit.forEach(d => { d.mesh.visible = false; });
 
@@ -812,25 +978,29 @@ function handleTrialVictory() {
   }, 3200);
 }
 
-function exitTrial(won) {
+function exitTrial(won, silent = false) {
   trial.active = false;
   document.body.classList.remove('is-combat');
   combatBusy = false;
   $('combat-hud').classList.remove('is-open');
   $('combat-subbar').hidden = true;
   if (viewModelGroup) viewModelGroup.visible = false;
+  if (shieldViewGroup) shieldViewGroup.visible = false;
   sentinel.hide();
+  if (altarGroup) altarGroup.visible = true;
   if (astrolabeGroup) astrolabeGroup.visible = true;
   if (heroD20) heroD20.visible = true;
   diceOrbit.forEach(d => { d.mesh.visible = true; });
   updatePauseStatus();
+  if (silent) return;
   openConversation();
   if (won) {
-    typeSpeech('The Barrow Sentinel lies in quiet shards. You carry the Silvered Barrow Key, fifteen gold, and a Sunstone Tonic. Behind the dais, the Iron Threshold Gate hums—ready to open onto storm-lashed Blackwood Ridge.');
+    state.questStage = 'trial-cleared';
+    typeSpeech('The Barrow Wraith-Knight lies in quiet shards. You carry the Silvered Barrow Key, fifteen gold, and a Sunstone Tonic. Behind the dais, the Iron Threshold Gate hums—ready to swing open onto storm-lashed Blackwood Ridge.');
     renderChoices([
+      { id: 'enter-ext', label: 'Unlock the Iron Threshold Gate', meta: 'Blackwood Ridge', action: openGateAndEnterBlackwood },
       { id: 'pack', label: 'Inspect Loot in Hero & Pack', meta: 'I / Key', action: () => openPause('hero') },
       { id: 'rematch', label: 'Spar Again (Trial of Steel)', meta: '3D Duel', action: startTrial },
-      { id: 'lore', label: 'Ask of the Lore & Rules', action: () => showDialogueView('lore') },
       { id: 'leave', label: 'Step back toward the Gate.', muted: true, action: closeConversation },
     ]);
   }
@@ -1339,7 +1509,8 @@ function renderGrimoire() {
     pane.innerHTML = `
       <h3 class="g-heading">Menu</h3>
       <button type="button" class="g-action" id="g-resume"><span>Resume</span><span>${g.b} / Esc</span></button>
-      <button type="button" class="g-action" id="g-jump-dm"><span>Commune with The Voice</span><span>Walk</span></button>
+      <button type="button" class="g-action" id="g-jump-dm"><span>Commune with The Voice</span><span>Sanctuary</span></button>
+      <button type="button" class="g-action" id="g-enter-ext"><span>${state.realm === 'blackwood' ? 'Return to Sanctuary Hall' : 'Step Into Blackwood Ridge'}</span><span>Act III</span></button>
       <button type="button" class="g-action" id="g-hero"><span>Hero &amp; Pack</span><span>I</span></button>
       <button type="button" class="g-action" id="g-mute"><span>Audio</span><span>${Audio.muted ? 'Muted' : 'On'}</span></button>
       ${vrSupported ? `<button type="button" class="g-action" id="g-vr"><span>${xrSession ? 'Exit VR' : 'Enter VR (Quest)'}</span><span>WebXR</span></button>` : ''}
@@ -1354,7 +1525,16 @@ function renderGrimoire() {
       </div>
     `;
     $('g-resume').onclick = closePause;
-    $('g-jump-dm').onclick = () => { closePause(); if (!state.awake) wakeUp(); state.autoWalking = true; };
+    $('g-jump-dm').onclick = () => {
+      closePause();
+      if (state.realm === 'blackwood') returnToSanctuary();
+      if (!state.awake) wakeUp();
+      state.autoWalking = true;
+    };
+    $('g-enter-ext').onclick = () => {
+      if (state.realm === 'blackwood') returnToSanctuary();
+      else { if (!state.awake) wakeUp(); openGateAndEnterBlackwood(); }
+    };
     $('g-hero').onclick = () => { state.gTab = 'hero'; renderGrimoire(); };
     $('g-mute').onclick = () => { Audio.toggleMute(); renderGrimoire(); };
     if (vrSupported) $('g-vr').onclick = toggleVRSession;
@@ -1483,8 +1663,15 @@ function renderGrimoire() {
       <div class="g-entry"><strong>Resting:</strong> ${r.resting.shortRest} ${r.resting.longRest}</div>
     `;
   } else if (state.gTab === 'quest') {
+    const stageMap = {
+      'sanctuary':      'Awaken & forge your hero before The Voice.',
+      'trial-cleared':  'Iron Threshold Gate unlocked — step onto Blackwood Ridge!',
+      'blackwood-hook': 'Approach The Weary Traveler doorway in the storm.',
+      'ready-barrow':   'Trail found! Green-torched Barrow Mouth awaits on the ridge.',
+    };
     pane.innerHTML = `
       <h3 class="g-heading">${q.questTitle}</h3>
+      <div class="g-entry"><strong>Current Objective:</strong> ${stageMap[state.questStage] || stageMap.sanctuary}</div>
       <div class="g-entry"><em>${q.premise}</em></div>
       ${q.rooms.map(rm => `<div class="g-entry"><strong>Room ${rm.number} · ${rm.name}</strong><br>${rm.goal}</div>`).join('')}
       <p class="g-note">${q.inspiration}</p>
@@ -1508,7 +1695,10 @@ $('awake-veil').addEventListener('click', (e) => {
 });
 $('btn-wake-vr').addEventListener('click', toggleVRSession);
 $('btn-pause').addEventListener('click', () => { state.pauseOpen ? closePause() : openPause('pause'); });
-$('interact-cue').addEventListener('click', openConversation);
+$('interact-cue').addEventListener('click', () => {
+  if (state.realm === 'blackwood') openBlacksmithEncounter();
+  else openConversation();
+});
 
 document.querySelectorAll('[data-g-tab]').forEach(btn => {
   btn.addEventListener('click', () => { state.gTab = btn.dataset.gTab; renderGrimoire(); Audio.uiTick(); });
@@ -1598,8 +1788,12 @@ window.addEventListener('keydown', (e) => {
     }
     return;
   }
-  if (e.key === 'Enter' && state.awake && !state.pauseOpen && Math.abs(state.pos.z - VOICE_POS.z) <= INTERACT_DIST + 1.2) {
-    openConversation();
+  if (e.key === 'Enter' && state.awake && !state.pauseOpen) {
+    if (state.realm === 'blackwood' && Math.hypot(state.pos.x, state.pos.z - exteriorWorld.tavernDoor.z) <= 7.2) {
+      openBlacksmithEncounter();
+    } else if (state.realm !== 'blackwood' && Math.abs(state.pos.z - VOICE_POS.z) <= INTERACT_DIST + 1.2) {
+      openConversation();
+    }
   } else if (e.key.toLowerCase() === 'x' && state.awake && !state.pauseOpen) {
     triggerTableRoll(null, true);
   }
@@ -1634,7 +1828,10 @@ function pollGamepad(nowMs) {
   else if (pressed(0)) {
     if (!state.awake) wakeUp();
     else if (state.talking && !state.pauseOpen) { if (!finishTypingInstant()) choiceButtons()[state.choiceIdx]?.click(); }
-    else if (!state.pauseOpen && Math.abs(state.pos.z - VOICE_POS.z) <= INTERACT_DIST + 1.2) openConversation();
+    else if (!state.pauseOpen) {
+      if (state.realm === 'blackwood' && Math.hypot(state.pos.x, state.pos.z - exteriorWorld.tavernDoor.z) <= 7.2) openBlacksmithEncounter();
+      else if (state.realm !== 'blackwood' && Math.abs(state.pos.z - VOICE_POS.z) <= INTERACT_DIST + 1.2) openConversation();
+    }
   } else if (pressed(1)) {
     if (state.pauseOpen) closePause();
     else if (state.talking) closeConversation();
@@ -1697,10 +1894,17 @@ function animate(nowMs) {
         state.yaw += (0 - state.yaw) * Math.min(1, dt * 5);
         state.pitch += (0.04 - state.pitch) * Math.min(1, dt * 5);
       } else if (state.talking) {
-        // Frame astrolabe, 3D weapon & altar cleanly inside upper ~60% above compact dialogue!
-        state.pos.lerp(new THREE.Vector3(0, 1.72, TALK_STOP_Z + 0.15), Math.min(1, dt * 3.8));
-        state.yaw += (0 - state.yaw) * Math.min(1, dt * 4);
-        state.pitch += (-0.01 - state.pitch) * Math.min(1, dt * 4);
+        if (state.realm === 'blackwood' && exteriorWorld) {
+          // Frame The Weary Traveler doorway & lantern glow cleanly above compact dialogue!
+          state.pos.lerp(new THREE.Vector3(0, 1.85, exteriorWorld.tavernDoor.z + 6.4), Math.min(1, dt * 3.8));
+          state.yaw += (0 - state.yaw) * Math.min(1, dt * 4);
+          state.pitch += (0.08 - state.pitch) * Math.min(1, dt * 4);
+        } else {
+          // Frame astrolabe, 3D weapon & altar cleanly inside upper ~60% above compact dialogue!
+          state.pos.lerp(new THREE.Vector3(0, 1.72, TALK_STOP_Z + 0.15), Math.min(1, dt * 3.8));
+          state.yaw += (0 - state.yaw) * Math.min(1, dt * 4);
+          state.pitch += (-0.01 - state.pitch) * Math.min(1, dt * 4);
+        }
       } else {
         let forward = 0, strafe = 0, turn = 0;
         if (keys.has('w') || keys.has('arrowup') || touchHold.fwd) forward += 1;
@@ -1726,8 +1930,8 @@ function animate(nowMs) {
         const sin = Math.sin(state.yaw), cos = Math.cos(state.yaw);
         const vx = (-sin * forward + cos * strafe) * speed * dt;
         const vz = (-cos * forward - sin * strafe) * speed * dt;
-        state.pos.x = Math.max(-2.15, Math.min(2.15, state.pos.x + vx));
-        state.pos.z = Math.max(TALK_STOP_Z - 0.1, Math.min(3.2, state.pos.z + vz));
+        state.pos.x = Math.max(state.realm === 'blackwood' ? -12 : -2.15, Math.min(state.realm === 'blackwood' ? 12 : 2.15, state.pos.x + vx));
+        state.pos.z = Math.max(state.realm === 'blackwood' ? (exteriorWorld ? exteriorWorld.tavernDoor.z + 2.4 : -2.8) : TALK_STOP_Z - 0.1, Math.min(state.realm === 'blackwood' ? 18.8 : 3.2, state.pos.z + vz));
 
         const moving = Math.hypot(vx, vz) / Math.max(dt, 0.001);
         if (moving > 0.35) {
@@ -1737,9 +1941,16 @@ function animate(nowMs) {
         state.pos.y = 1.65 + Math.sin(state.bobPhase) * (moving > 0.35 ? 0.045 : 0.008);
       }
 
-      const dist = Math.abs(state.pos.z - VOICE_POS.z);
-      Audio.setProximity(Math.max(0, Math.min(1, 1 - (dist - 4.5) / 22)));
-      $('interact-cue').classList.toggle('is-visible', !state.talking && !trial?.active && dist <= INTERACT_DIST + 1.2);
+      if (state.realm === 'blackwood') {
+        const distInn = Math.hypot(state.pos.x, state.pos.z - exteriorWorld.tavernDoor.z);
+        $('interact-cue').querySelector('.interact-label').textContent = 'The Weary Traveler';
+        $('interact-cue').classList.toggle('is-visible', !state.talking && distInn <= 7.2);
+      } else {
+        const dist = Math.abs(state.pos.z - VOICE_POS.z);
+        Audio.setProximity(Math.max(0, Math.min(1, 1 - (dist - 4.5) / 22)));
+        $('interact-cue').querySelector('.interact-label').textContent = 'Commune';
+        $('interact-cue').classList.toggle('is-visible', !state.talking && !trial?.active && dist <= INTERACT_DIST + 1.2);
+      }
     }
 
     if (state.awake) {
@@ -1762,15 +1973,29 @@ function animate(nowMs) {
 
   if (sentinel) sentinel.update(dt, t);
   if (combatFX) combatFX.update(dt);
+  if (exteriorWorld) exteriorWorld.update(dt, t, () => Audio.thunder());
+  if (state.gateOpening > 0 && leftDoor && rightDoor) {
+    state.gateOpening = Math.max(0, state.gateOpening - dt);
+    leftDoor.rotation.y += (1.3 - leftDoor.rotation.y) * Math.min(1, dt * 2.2);
+    rightDoor.rotation.y += (-1.3 - rightDoor.rotation.y) * Math.min(1, dt * 2.2);
+  }
   if (viewModelGroup?.visible) {
     vmLunge = Math.max(0, vmLunge - dt * 4.2);
     vmGuard = Math.max(0, vmGuard - dt * 1.6);
     viewModelGroup.position.set(
-      0.44 - vmGuard * 0.24 - vmLunge * 0.14,
-      -0.34 + Math.sin(t * 2.2) * 0.012 + vmGuard * 0.14 + vmLunge * 0.1,
-      -0.82 - vmLunge * 0.42
+      0.46 - vmLunge * 0.16,
+      -0.34 + Math.sin(t * 2.2) * 0.012 + vmLunge * 0.12,
+      -0.82 - vmLunge * 0.44
     );
-    viewModelGroup.rotation.set(0.18 + vmLunge * 0.7, -0.32 + vmGuard * 0.55, -0.1 + vmGuard * 0.35);
+    viewModelGroup.rotation.set(0.18 + vmLunge * 0.72, -0.28, -0.1);
+  }
+  if (shieldViewGroup?.visible) {
+    shieldViewGroup.position.set(
+      -0.48 + vmGuard * 0.24,
+      -0.34 + Math.sin(t * 2.2 + 0.6) * 0.01 + vmGuard * 0.16,
+      -0.78 - vmGuard * 0.08
+    );
+    shieldViewGroup.rotation.set(0.08, 0.42 - vmGuard * 0.34, 0.06);
   }
   if (summonRing?.visible) {
     summonRing.rotation.z += dt * 0.6;

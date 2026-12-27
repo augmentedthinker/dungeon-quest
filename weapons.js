@@ -71,6 +71,13 @@ function buildGothicHeaterShield(m) {
   return sh;
 }
 
+export function buildShieldModel() {
+  const m = createMats();
+  const sh = buildGothicHeaterShield(m);
+  sh.scale.setScalar(0.84);
+  return sh;
+}
+
 export function buildWeaponModel(weaponId, includeShield = false) {
   const m = createMats();
   const root = new THREE.Group();

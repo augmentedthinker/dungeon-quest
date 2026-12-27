@@ -32,15 +32,29 @@ export class CombatFX {
   }
 
   slashArc(color = 0xffe09c, pos = new THREE.Vector3(0, 1.75, -19.8)) {
-    const geo = new THREE.TorusGeometry(1.15, 0.06, 8, 28, Math.PI * 0.85);
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.copy(pos);
-    mesh.rotation.set(0.25, 0.1, -0.8);
-    this._spawn(mesh, 0.34, (m, p) => {
-      m.rotation.z = -1.2 + p * 2.4;
+    // Double-layered crisp white-gold core + outer ember glow sweep
+    const inner = new THREE.Mesh(
+      new THREE.TorusGeometry(1.12, 0.042, 8, 28, Math.PI * 0.85),
+      new THREE.MeshBasicMaterial({ color: 0xfff8e2, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    inner.position.copy(pos);
+    inner.rotation.set(0.45, 0.38, -0.8);
+    this._spawn(inner, 0.32, (m, p) => {
+      m.rotation.z = -1.4 + p * 2.6;
       m.scale.setScalar(0.85 + p * 0.45);
-      m.material.opacity = (1 - p) * 0.95;
+      m.material.opacity = 1 - p;
+    });
+
+    const outer = new THREE.Mesh(
+      new THREE.TorusGeometry(1.18, 0.11, 8, 28, Math.PI * 0.88),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    outer.position.copy(pos);
+    outer.rotation.set(0.25, 0.1, -0.8);
+    this._spawn(outer, 0.38, (m, p) => {
+      m.rotation.z = -1.3 + p * 2.5;
+      m.scale.setScalar(0.82 + p * 0.56);
+      m.material.opacity = (1 - p) * 0.6;
     });
   }
 

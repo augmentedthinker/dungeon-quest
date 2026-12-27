@@ -215,6 +215,19 @@
       this.tone(130, 0.55, 0.16, 'sawtooth');
       setTimeout(() => this.dieRoll(true), 240);
     }
+
+    gateRumble() {
+      this.unlock();
+      this._noise(1.4, 180, 'lowpass', 0.32, 0.7);
+      this.tone(72, 1.3, 0.14, 'sawtooth');
+      setTimeout(() => this._noise(0.45, 520, 'bandpass', 0.18, 1.2), 750);
+    }
+
+    thunder() {
+      this.unlock();
+      this._noise(1.8, 140, 'lowpass', 0.24, 0.65);
+      this.tone(52, 1.4, 0.1, 'triangle');
+    }
   }
 
   global.CorridorAudio = new CorridorAudio();

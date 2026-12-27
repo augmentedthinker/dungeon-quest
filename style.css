@@ -1038,11 +1038,68 @@ body.is-combat .roll-crest {
   100% { opacity: 0; transform: translate(-50%, -68px) scale(0.95); }
 }
 
+/* Chapter Title Card (Elden Ring / Souls area reveal) */
+.chapter-card {
+  position: fixed;
+  inset: 0;
+  z-index: 28;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  background: radial-gradient(circle at 50% 50%, rgba(4, 6, 12, 0.78) 0%, rgba(2, 3, 7, 0.25) 65%, transparent 100%);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.8s ease, visibility 0.8s ease;
+}
+.chapter-card.is-open { opacity: 1; visibility: visible; }
+.cc-eyebrow {
+  font-family: var(--font-ui);
+  font-size: 0.76rem;
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+  color: var(--gold);
+  margin-bottom: 10px;
+}
+.cc-title {
+  font-family: var(--font-display);
+  font-size: clamp(2rem, 5.2vw, 4rem);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink);
+  text-shadow: 0 4px 28px rgba(0, 0, 0, 0.96);
+}
+.cc-rule {
+  width: min(320px, 60vw);
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--gold), transparent);
+  margin: 14px 0 12px;
+}
+.cc-sub {
+  font-family: var(--font-display);
+  font-size: clamp(0.95rem, 1.6vw, 1.2rem);
+  letter-spacing: 0.14em;
+  color: var(--ink-soft);
+}
+
+/* Never show touch walk buttons during combat */
+body.is-combat .touch-pad {
+  display: none !important;
+}
+
 @media (max-width: 720px) {
   .combat-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .combat-plates { flex-direction: column; gap: 8px; padding-right: 38px; }
   .combat-plate { width: 100%; text-align: left; }
   .combat-plate--foe .cp-head, .combat-plate--foe .cp-sub { flex-direction: row; }
+  body.is-combat .roll-crest {
+    top: 178px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%) scale(1);
+  }
   .dialogue-stage { max-height: 48vh; }
   .stat-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .equip-grid { grid-template-columns: 1fr; }
